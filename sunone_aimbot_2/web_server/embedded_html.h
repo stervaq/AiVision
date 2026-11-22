@@ -794,10 +794,18 @@ inline const std::string& GetEmbeddedHtml() {
                 <div class="card">
                     <div class="card-title" data-i18n="card_dataset">Сбор датасета и авторазметка</div>
 
+                    <div class="toggle-row" style="background: var(--bg-card-subtle); padding: 14px 18px; border-radius: 8px; margin-bottom: 18px; border: 1px solid var(--border);">
+                        <span class="toggle-title" style="font-weight: 600; font-size: 0.95rem;" data-i18n="opt_enable_recording">Включить запись снимков экрана</span>
+                        <label class="switch">
+                            <input type="checkbox" id="check_data_enabled" data-cfg="data_enabled">
+                            <span class="slider-switch"></span>
+                        </label>
+                    </div>
+
                     <div class="field-group">
                         <label class="field-label" data-i18n="field_out_dir">Папка сохранения</label>
                         <div style="display: flex; gap: 8px;">
-                            <input type="text" id="input_data_collect_output_dir" data-cfg="data_collect_output_dir" placeholder="./screenshots" style="flex: 1; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.9rem;">
+                            <input type="text" id="input_data_collect_output_dir" data-cfg="data_collect_output_dir" placeholder="Не выбрана (нажмите Обзор...)" style="flex: 1; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.9rem;">
                             <button type="button" class="btn btn-primary" onclick="browseFolder('input_data_collect_output_dir')" data-i18n="btn_browse">Обзор...</button>
                             <button type="button" class="btn btn-secondary" onclick="document.getElementById('input_data_collect_output_dir').value=''" data-i18n="btn_clear">Очистить</button>
                         </div>
@@ -891,7 +899,9 @@ inline const std::string& GetEmbeddedHtml() {
                 field_res: "Разрешение захвата",
                 field_fps: "Ограничение FPS оверлея",
                 card_dataset: "Сбор датасета и авторазметка",
+                opt_enable_recording: "Включить запись снимков экрана",
                 field_out_dir: "Папка сохранения",
+                ph_out_dir: "Не выбрана (нажмите Обзор...)",
                 btn_browse: "Обзор...",
                 btn_clear: "Очистить",
                 opt_autolabel: "Авторазметка YOLO (.txt)",
@@ -953,7 +963,9 @@ inline const std::string& GetEmbeddedHtml() {
                 field_res: "Resolution",
                 field_fps: "Overlay FPS Limit",
                 card_dataset: "Dataset Recording",
+                opt_enable_recording: "Enable Screenshot Recording",
                 field_out_dir: "Output Directory",
+                ph_out_dir: "Not selected (click Browse...)",
                 btn_browse: "Browse...",
                 btn_clear: "Clear",
                 opt_autolabel: "YOLO Auto-labeling (.txt)",
@@ -1005,8 +1017,11 @@ inline const std::string& GetEmbeddedHtml() {
             const legWindTarget = document.getElementById('leg_wind_target');
             if (legWindTarget) legWindTarget.innerText = t.leg_wind_target;
 
-            const headOffsetEl = document.getElementById('input_head_y_offset');
+            const headOffsetEl = document.getElementById('input_aim_head_y_offset');
             if (headOffsetEl) updateHeadOffset(headOffsetEl.value);
+
+            const outDirInput = document.getElementById('input_data_collect_output_dir');
+            if (outDirInput) outDirInput.placeholder = t.ph_out_dir;
 
             drawSpeedCurve();
             drawWindMouse();

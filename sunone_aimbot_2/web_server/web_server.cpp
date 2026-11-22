@@ -142,7 +142,7 @@ static json LoadConfigJson() {
                         params["vis_draw_future"] = v;
                     } else if (currentNode == 21 && k == "game_overlay_show_target_correction") {
                         params["vis_show_correction"] = v;
-                    } else if (currentNode == 30 && (k == "auto_label_data" || k == "collect_save_every_n_frames" || k == "collect_only_when_aimbot_running" || k == "collect_jpeg_quality")) {
+                    } else if (currentNode == 30 && (k == "enabled" || k == "auto_label_data" || k == "collect_save_every_n_frames" || k == "collect_only_when_aimbot_running" || k == "collect_jpeg_quality")) {
                         params["data_" + k] = v;
                     } else if (currentNode == 1 && (k == "detection_resolution" || k == "capture_fps")) {
                         params["vision_" + k] = v;
@@ -239,7 +239,7 @@ static bool SaveConfigJson(const json& payload) {
                     mappedKey = "vis_draw_future";
                 } else if (currentNode == 21 && k == "game_overlay_show_target_correction") {
                     mappedKey = "vis_show_correction";
-                } else if (currentNode == 30 && (k == "auto_label_data" || k == "collect_save_every_n_frames" || k == "collect_only_when_aimbot_running" || k == "collect_jpeg_quality")) {
+                } else if (currentNode == 30 && (k == "enabled" || k == "auto_label_data" || k == "collect_save_every_n_frames" || k == "collect_only_when_aimbot_running" || k == "collect_jpeg_quality")) {
                     mappedKey = "data_" + k;
                 } else if (currentNode == 1 && (k == "detection_resolution" || k == "capture_fps")) {
                     mappedKey = "vision_" + k;
@@ -287,19 +287,30 @@ static bool SaveConfigJson(const json& payload) {
     }
     outFile.close();
 
-    // Sync config.ini if collect_output_dir changed
+    // Sync config.ini if collect_output_dir or collect_data_while_playing changed
     auto iniPath = ResolvePath(CONFIG_INI_FILE);
-    if (!savedCollectDir.empty() && std::filesystem::exists(iniPath)) {
+    if (std::filesystem::exists(iniPath)) {
         try {
             std::ifstream iniIn(iniPath);
             std::string iniContent((std::istreambuf_iterator<char>(iniIn)), std::istreambuf_iterator<char>());
             iniIn.close();
 
-            iniContent = std::regex_replace(
-                iniContent,
-                std::regex(R"(collect_output_dir\s*=.*)"),
-                "collect_output_dir = " + savedCollectDir
-            );
+            if (payload.contains("data_collect_output_dir")) {
+                iniContent = std::regex_replace(
+                    iniContent,
+                    std::regex(R"(collect_output_dir\s*=.*)"),
+                    "collect_output_dir = " + savedCollectDir
+                );
+            }
+
+            if (payload.contains("data_enabled")) {
+                std::string enVal = (payload["data_enabled"] == "1" || payload["data_enabled"] == 1) ? "true" : "false";
+                iniContent = std::regex_replace(
+                    iniContent,
+                    std::regex(R"(collect_data_while_playing\s*=.*)"),
+                    "collect_data_while_playing = " + enVal
+                );
+            }
 
             std::ofstream iniOut(iniPath);
             iniOut << iniContent;
