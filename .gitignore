@@ -49,6 +49,7 @@ CMakePresets.json.user
 benchmark_results/
 node_graphs.ini
 node_graphs.ini.tmp
+profiles/
 **/benchmark_results/
 cmake-build-*/
 tools/.bin/
