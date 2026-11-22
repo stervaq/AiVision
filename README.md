@@ -1,19 +1,5 @@
 <div align="center">
 
-# Sunone Aimbot 2 (C++)
-
-[![C++](https://img.shields.io/badge/C%2B%2B-17-blue)](https://github.com/SunOner/sunone_aimbot_2)
-[![GitHub stars](https://img.shields.io/github/stars/SunOner/sunone_aimbot_2?color=ffb500)](https://github.com/SunOner/sunone_aimbot_2)
-[![CUDA 13.1](https://img.shields.io/badge/CUDA-13.1-76B900?logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-downloads)
-[![Discord server](https://badgen.net/discord/online-members/37WVp6sNEh)](https://discord.gg/37WVp6sNEh)
-
-  <p>
-    <a href="https://github.com/SunOner/sunone_aimbot_2/releases" target="_blank">
-      <img width="75%" src="https://github.com/SunOner/sunone_aimbot/blob/main/media/one.gif">
-    </a>
-  </p>
-</div>
-
 ---
 
 # Ready-to-Use Builds (Recommended)
@@ -121,21 +107,3 @@ Before using the CUDA build, update your NVIDIA graphics driver to the latest av
 * **License:** [MIT License](https://github.com/ocornut/imgui/blob/master/LICENSE)
 
 ---
-## ❤️ Support the Project & Get Better AI Models
-
-This project is actively developed thanks to the people who support it on [Boosty](https://boosty.to/sunone) and [Patreon](https://www.patreon.com/c/sunone).
-**By supporting the project, you get access to improved and better-trained AI models!**
-
----
-
-**Need help or want to contribute? Join our [Discord server](https://discord.gg/37WVp6sNEh) or open an issue on GitHub!**
-
-## Star History
-
-<a href="https://www.star-history.com/?repos=SunOner%2Fsunone_aimbot_2&amp;type=date&amp;legend=top-left">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=SunOner/sunone_aimbot_2&amp;type=date&amp;theme=dark&amp;legend=top-left" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=SunOner/sunone_aimbot_2&amp;type=date&amp;legend=top-left" />
-    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=SunOner/sunone_aimbot_2&amp;type=date&amp;legend=top-left" />
-  </picture>
-</a>
