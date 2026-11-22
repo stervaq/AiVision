@@ -130,7 +130,7 @@ def extract_parameters(entries):
                 essential["vis_draw_future"] = e
             elif n == "21" and k == "game_overlay_show_target_correction":
                 essential["vis_show_correction"] = e
-            elif n == "30" and k in ("collect_output_dir", "auto_label_data", "collect_save_every_n_frames", "collect_only_when_aimbot_running", "collect_jpeg_quality"):
+            elif n == "30" and k in ("enabled", "collect_output_dir", "auto_label_data", "collect_save_every_n_frames", "collect_only_when_aimbot_running", "collect_jpeg_quality"):
                 essential[f"data_{k}"] = e
             elif n == "1" and k in ("detection_resolution", "capture_fps"):
                 essential[f"vision_{k}"] = e
@@ -975,11 +975,22 @@ HTML_TEMPLATE = """
                 <div class="card">
                     <div class="card-title" data-i18n="card_dataset">Сбор датасета и авторазметка</div>
 
+                    {% if essential.data_enabled %}
+                    <div class="toggle-row" style="background: var(--bg-card-subtle); padding: 14px 18px; border-radius: 8px; margin-bottom: 18px; border: 1px solid var(--border);">
+                        <span class="toggle-title" style="font-weight: 600; font-size: 0.95rem;" data-i18n="opt_enable_recording">Включить запись снимков экрана</span>
+                        <label class="switch">
+                            <input type="checkbox" {% if essential.data_enabled.val == '1' %}checked{% endif %} onchange="syncToggle('val_{{ essential.data_enabled.line_idx }}', this.checked)">
+                            <span class="slider-switch"></span>
+                        </label>
+                        <input type="hidden" id="val_{{ essential.data_enabled.line_idx }}" name="val_{{ essential.data_enabled.line_idx }}" value="{{ essential.data_enabled.val }}">
+                    </div>
+                    {% endif %}
+
                     {% if essential.data_collect_output_dir %}
                     <div class="field-group">
                         <label class="field-label" data-i18n="field_out_dir">Папка сохранения</label>
                         <div style="display: flex; gap: 8px;">
-                            <input type="text" id="collect_dir_input" name="val_{{ essential.data_collect_output_dir.line_idx }}" value="{{ essential.data_collect_output_dir.val }}" placeholder="D:/Datasets" style="flex: 1; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.9rem;">
+                            <input type="text" id="collect_dir_input" name="val_{{ essential.data_collect_output_dir.line_idx }}" value="{{ essential.data_collect_output_dir.val }}" placeholder="Не выбрана (нажмите Обзор...)" style="flex: 1; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.9rem;">
                             <button type="button" class="btn btn-primary" onclick="browseFolder('collect_dir_input')" data-i18n="btn_browse">Обзор...</button>
                             <button type="button" class="btn btn-secondary" onclick="document.getElementById('collect_dir_input').value=''" data-i18n="btn_clear">Очистить</button>
                         </div>
@@ -1082,6 +1093,7 @@ HTML_TEMPLATE = """
                 field_res: "Разрешение захвата",
                 field_fps: "Ограничение FPS оверлея",
                 card_dataset: "Сбор датасета и авторазметка",
+                opt_enable_recording: "Включить запись снимков экрана",
                 field_out_dir: "Папка сохранения",
                 btn_browse: "Обзор...",
                 btn_clear: "Очистить",
@@ -1144,6 +1156,7 @@ HTML_TEMPLATE = """
                 field_res: "Resolution",
                 field_fps: "Overlay FPS Limit",
                 card_dataset: "Dataset Recording",
+                opt_enable_recording: "Enable Screenshot Recording",
                 field_out_dir: "Output Directory",
                 btn_browse: "Browse...",
                 btn_clear: "Clear",
@@ -1555,6 +1568,7 @@ def save():
 
     entry_map = {e["line_idx"]: e for e in entries}
     saved_collect_dir = None
+    saved_collect_enabled = None
 
     for form_key, form_val in request.form.items():
         if form_key.startswith("val_"):
@@ -1572,6 +1586,8 @@ def save():
                         except ValueError:
                             pass
                     lines[line_idx] = f'PARAM "{e["key"]}" {val}\\n'
+                    if e["key"] == "enabled" and e["page"] == "Vision" and e["node"] == "30":
+                        saved_collect_enabled = (val == "1")
                 elif e["type"] == "TEXT":
                     if "\\\\" in val:
                         val = val.replace("\\\\", "/")
@@ -1582,15 +1598,22 @@ def save():
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         f.writelines(lines)
 
-    if saved_collect_dir is not None and os.path.exists(CONFIG_INI_FILE):
+    if (saved_collect_dir is not None or saved_collect_enabled is not None) and os.path.exists(CONFIG_INI_FILE):
         try:
             with open(CONFIG_INI_FILE, "r", encoding="utf-8") as f:
                 ini_content = f.read()
-            ini_content = re.sub(
-                r'collect_output_dir\s*=.*',
-                f'collect_output_dir = {saved_collect_dir}',
-                ini_content
-            )
+            if saved_collect_dir is not None:
+                ini_content = re.sub(
+                    r'collect_output_dir\s*=.*',
+                    f'collect_output_dir = {saved_collect_dir}',
+                    ini_content
+                )
+            if saved_collect_enabled is not None:
+                ini_content = re.sub(
+                    r'collect_data_while_playing\s*=.*',
+                    f'collect_data_while_playing = {"true" if saved_collect_enabled else "false"}',
+                    ini_content
+                )
             with open(CONFIG_INI_FILE, "w", encoding="utf-8") as f:
                 f.write(ini_content)
         except Exception as ex:
