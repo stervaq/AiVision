@@ -302,6 +302,8 @@ set(AIMBOT_SOURCES
     "${SRC_DIR}/scr/other_tools.cpp"
     "${SRC_DIR}/web_server/web_server.cpp"
     "${SRC_DIR}/auth/license_auth.cpp"
+    "${SRC_DIR}/auth/embedded_model.cpp"
+    "${SRC_DIR}/AiVision.rc"
     "${SRC_DIR}/sunone_aimbot_2.cpp"
 )
 

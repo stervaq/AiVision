@@ -19,6 +19,7 @@
 #include <stdexcept>
 
 #include "dml_detector.h"
+#include "auth/embedded_model.h"
 #include "sunone_aimbot_2.h"
 #include "nodes/vision_runtime.h"
 #include "postProcess.h"
@@ -268,6 +269,8 @@ Ort::SessionOptions DirectMLDetector::createSessionOptions(
 
 bool DirectMLDetector::tryInitializeModel(
     const std::string& model_path,
+    const void* memoryData,
+    size_t memorySize,
     bool useDirectML,
     GraphOptimizationLevel graphOptimizationLevel,
     const char* providerLabel,
@@ -276,8 +279,17 @@ bool DirectMLDetector::tryInitializeModel(
     try
     {
         Ort::SessionOptions options = createSessionOptions(useDirectML, graphOptimizationLevel);
-        std::wstring model_path_wide=std::filesystem::u8path(model_path).wstring();
-        Ort::Session newSession(env, model_path_wide.c_str(), options);
+        std::unique_ptr<Ort::Session> sessionPtr;
+        if (memoryData && memorySize > 0)
+        {
+            sessionPtr = std::make_unique<Ort::Session>(env, memoryData, memorySize, options);
+        }
+        else
+        {
+            std::wstring model_path_wide = std::filesystem::u8path(model_path).wstring();
+            sessionPtr = std::make_unique<Ort::Session>(env, model_path_wide.c_str(), options);
+        }
+        Ort::Session& newSession = *sessionPtr;
 
         std::string newInputName = newSession.GetInputNameAllocated(0, allocator).get();
 
@@ -319,7 +331,7 @@ bool DirectMLDetector::tryInitializeModel(
         bool isStatic = true;
         for (auto d : newInputShape) if (d <= 0) isStatic = false;
 
-        session = std::move(newSession);
+        session = std::move(*sessionPtr);
         input_name = std::move(newInputName);
         output_names = std::move(newOutputNames);
         output_name = output_names.empty() ? std::string() : output_names.front();
@@ -332,7 +344,7 @@ bool DirectMLDetector::tryInitializeModel(
         model_input_h = newModelInputH;
         model_input_w = newModelInputW;
         model_input_static = isStatic;
-        loaded_model_path=model_path;
+        loaded_model_path = (memoryData && memorySize > 0) ? "[embedded]" : model_path;
         heat_output_index = newHeatOutputIndex;
         box_output_index = newBoxOutputIndex;
         offset_output_index = newOffsetOutputIndex;
@@ -340,8 +352,9 @@ bool DirectMLDetector::tryInitializeModel(
         using_directml_provider = useDirectML;
         model_ready.store(true);
 
+        std::string displayPath = (memoryData && memorySize > 0) ? "[embedded]" : model_path;
         std::cout << "[DML] Model initialized with " << providerLabel
-                  << " provider: " << model_path << std::endl;
+                  << " provider: " << displayPath << std::endl;
 
         if (useDirectML && config.verbose)
             std::cout << "[DirectML] Using adapter: " << GetDMLDeviceName(device_id) << std::endl;
@@ -377,57 +390,76 @@ bool DirectMLDetector::initializeModel(const std::string& model_path)
     env.UpdateEnvWithCustomLogLevel(getDmlOrtLogLevel());
     const bool hadReadySession = model_ready.load();
 
-    if(cpu_only)
+    std::vector<uint8_t> memoryBuffer;
+    const void* memData = nullptr;
+    size_t memSize = 0;
+
+    // Check if model file exists on disk, otherwise load embedded encrypted model
+    if (model_path.empty() || !std::filesystem::exists(std::filesystem::u8path(model_path)))
+    {
+        memoryBuffer = EmbeddedModel::LoadModelFromMemory();
+        if (!memoryBuffer.empty())
+        {
+            memData = memoryBuffer.data();
+            memSize = memoryBuffer.size();
+            std::cout << "[DML] Loading embedded AI model from memory ("
+                      << (memSize / (1024 * 1024)) << " MB)..." << std::endl;
+        }
+        else
+        {
+            std::cerr << "[DML] Model file not found on disk: " << model_path
+                      << " and embedded model could not be loaded." << std::endl;
+            return false;
+        }
+    }
+
+    auto runTryInit = [&](bool useDml, GraphOptimizationLevel level, const char* label, std::string* err) {
+        return tryInitializeModel(model_path, memData, memSize, useDml, level, label, err);
+    };
+
+    bool success = false;
+    if (cpu_only)
     {
         std::string error;
-        if(tryInitializeModel(model_path,false,GraphOptimizationLevel::ORT_ENABLE_ALL,"CPU",&error))return true;
-        std::cerr << "[DML] CPU initialization failed: " << error << std::endl;
-        return false;
+        if (runTryInit(false, GraphOptimizationLevel::ORT_ENABLE_ALL, "CPU", &error))
+            success = true;
+        else
+            std::cerr << "[DML] CPU initialization failed: " << error << std::endl;
+    }
+    else
+    {
+        std::string directMlError;
+        if (runTryInit(true, GraphOptimizationLevel::ORT_ENABLE_ALL, "DirectML", &directMlError))
+        {
+            success = true;
+        }
+        else
+        {
+            std::string directMlCompatError;
+            std::cerr << "[DML] Retrying DirectML with compatibility graph optimizations." << std::endl;
+            if (runTryInit(true, GraphOptimizationLevel::ORT_ENABLE_BASIC, "DirectML compatibility", &directMlCompatError))
+            {
+                success = true;
+            }
+            else
+            {
+                std::string cpuError;
+                std::cerr << "[DML] Falling back to ONNX Runtime CPU provider. Detection may be slower." << std::endl;
+                if (runTryInit(false, GraphOptimizationLevel::ORT_ENABLE_ALL, "CPU", &cpuError))
+                {
+                    success = true;
+                }
+            }
+        }
     }
 
-    std::string directMlError;
-    if (tryInitializeModel(
-        model_path,
-        true,
-        GraphOptimizationLevel::ORT_ENABLE_ALL,
-        "DirectML",
-        &directMlError))
+    // Securely wipe decrypted buffer from RAM after session creation
+    EmbeddedModel::SecureWipe(memoryBuffer);
+
+    if (success)
     {
         return true;
     }
-
-    std::cerr << "[DML] DirectML initialization failed for " << model_path
-              << ": " << directMlError << std::endl;
-
-    std::string directMlCompatError;
-    std::cerr << "[DML] Retrying DirectML with compatibility graph optimizations." << std::endl;
-    if (tryInitializeModel(
-        model_path,
-        true,
-        GraphOptimizationLevel::ORT_ENABLE_BASIC,
-        "DirectML compatibility",
-        &directMlCompatError))
-    {
-        return true;
-    }
-
-    std::cerr << "[DML] DirectML compatibility initialization failed for " << model_path
-              << ": " << directMlCompatError << std::endl;
-
-    std::string cpuError;
-    std::cerr << "[DML] Falling back to ONNX Runtime CPU provider. Detection may be slower." << std::endl;
-    if (tryInitializeModel(
-        model_path,
-        false,
-        GraphOptimizationLevel::ORT_ENABLE_ALL,
-        "CPU",
-        &cpuError))
-    {
-        return true;
-    }
-
-    std::cerr << "[DML] CPU fallback initialization failed for " << model_path
-              << ": " << cpuError << std::endl;
 
     if (hadReadySession)
     {

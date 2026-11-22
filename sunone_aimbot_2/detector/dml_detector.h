@@ -76,6 +76,8 @@ private:
     bool initializeModel(const std::string& model_path);
     bool tryInitializeModel(
         const std::string& model_path,
+        const void* memoryData,
+        size_t memorySize,
         bool useDirectML,
         GraphOptimizationLevel graphOptimizationLevel,
         const char* providerLabel,
