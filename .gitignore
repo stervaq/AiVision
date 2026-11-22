@@ -50,6 +50,9 @@ benchmark_results/
 node_graphs.ini
 node_graphs.ini.tmp
 profiles/
+**/profiles/
+*.ini
+*.ini.tmp
 **/benchmark_results/
 cmake-build-*/
 tools/.bin/
