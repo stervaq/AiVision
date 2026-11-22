@@ -84,3 +84,5 @@ packages
 setup_opencv_dml_run.log
 setup_opencv_dml_run.log
 agents.md
+
+dist/
