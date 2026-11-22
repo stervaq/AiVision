@@ -300,6 +300,7 @@ set(AIMBOT_SOURCES
     "${SRC_DIR}/runtime/game_overlay_loop.cpp"
     "${SRC_DIR}/scr/data_collector.cpp"
     "${SRC_DIR}/scr/other_tools.cpp"
+    "${SRC_DIR}/web_server/web_server.cpp"
     "${SRC_DIR}/sunone_aimbot_2.cpp"
 )
 
@@ -347,6 +348,7 @@ foreach(_mcp_configuration IN LISTS CMAKE_CONFIGURATION_TYPES)
     configure_file("${CMAKE_SOURCE_DIR}/tools/web_ui/web_ui.py" "${CMAKE_CURRENT_BINARY_DIR}/${_mcp_configuration}/web_ui.py" COPYONLY)
     configure_file("${CMAKE_SOURCE_DIR}/tools/web_ui/choose_folder.py" "${CMAKE_CURRENT_BINARY_DIR}/${_mcp_configuration}/choose_folder.py" COPYONLY)
     configure_file("${CMAKE_SOURCE_DIR}/tools/web_ui/run_web_ui.bat" "${CMAKE_CURRENT_BINARY_DIR}/${_mcp_configuration}/run_web_ui.bat" COPYONLY)
+    configure_file("${CMAKE_SOURCE_DIR}/sunone_aimbot_2/web_server/web_ui.html" "${CMAKE_CURRENT_BINARY_DIR}/${_mcp_configuration}/web_ui.html" COPYONLY)
 endforeach()
 
 set_target_properties(ai PROPERTIES
@@ -445,6 +447,11 @@ if(NOT AIMBOT_USE_CUDA)
     target_include_directories(ai PRIVATE "${AIMBOT_ONNXRUNTIME_DIR}/build/native/include")
 endif()
 
+target_include_directories(ai PRIVATE
+    "${SRC_DIR}/modules/httplib"
+    "${CMAKE_SOURCE_DIR}/packages/nlohmann.json.3.11.3/build/native/include"
+)
+
 target_link_libraries(ai PRIVATE
     serial_embedded
     "${AIMBOT_OPENCV_LIBRARY}"
@@ -455,6 +462,7 @@ target_link_libraries(ai PRIVATE
     setupapi
     WindowsApp
     advapi32
+    ws2_32
 )
 
 if(NOT AIMBOT_USE_CUDA)

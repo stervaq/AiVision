@@ -28,6 +28,7 @@
 #include "overlay.h"
 #include "Game_overlay.h"
 #include "ghub.h"
+#include "web_server/web_server.h"
 #include "other_tools.h"
 #include "virtual_camera.h"
 #include "mem/cpu_affinity_manager.h"
@@ -233,6 +234,18 @@ int main(int argc, char** argv)
         return 0;
     }
 
+    if (argc > 1 && (std::string(argv[1]) == "--config-only" || std::string(argv[1]) == "--web-ui"))
+    {
+        WebUI::StartWebServer(5000);
+        std::cout << "[MAIN] Running in config-only mode. Use Web UI or Ctrl+C to exit." << std::endl;
+        while (WebUI::IsWebServerRunning() && !shouldExit.load())
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        WebUI::StopWebServer();
+        return 0;
+    }
+
     NodeVision::syncCaptureConfiguration();
 
     CPUAffinityManager cpuManager;
@@ -402,6 +415,7 @@ int main(int argc, char** argv)
             });
 
         welcome_message();
+        WebUI::StartWebServer(5000);
 
         keyThread.join();
         capThread.join();
@@ -427,6 +441,7 @@ int main(int argc, char** argv)
         overlayThread.join();
 
         mouseThread.stop();
+        WebUI::StopWebServer();
         globalMouseThread = nullptr;
 
         {
