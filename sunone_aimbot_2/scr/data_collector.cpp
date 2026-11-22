@@ -248,6 +248,8 @@ std::pair<fs::path, fs::path> ResolveModelOutputDirs(const std::string& root_dir
                                                      const CollectConfigSnapshot& cfg)
 {
     const fs::path output_root = ResolveCollectOutputDir(root_dir, cfg.output_dir.c_str());
+    if (output_root.empty())
+        return { {}, {} };
     const fs::path model_root = output_root / ModelNameToFolder(model_name);
     return { model_root / "images", model_root / "labels" };
 }
@@ -265,6 +267,12 @@ bool TryBeginCollectAttempt(const CollectConfigSnapshot& cfg,
 {
     if (!cfg.enabled)
         return false;
+
+    if (OtherTools::TrimAscii(cfg.output_dir).empty())
+    {
+        UpdateRuntimeStatus("", "Dataset saving paused: no output folder selected.", nodeKey);
+        return false;
+    }
 
     if (cfg.only_when_aimbot_running && !aimbot_enabled)
         return false;
@@ -395,8 +403,7 @@ std::filesystem::path ResolveCollectOutputDir(const std::string& root_dir, const
     const std::string cleaned = OtherTools::TrimAscii(output_dir_raw ? std::string(output_dir_raw) : std::string());
     if (cleaned.empty())
     {
-        const std::string base_dir = root_dir.empty() ? GetExecutableDir() : root_dir;
-        return fs::path(base_dir) / "data_collector" / "Collected_data";
+        return {};
     }
 
     fs::path out(cleaned);
@@ -418,8 +425,16 @@ DataCollectionUiState GetDataCollectionUiState(const std::string& root_dir, cons
     ui.enabled = IsDataCollectionEnabled(cfg);
 
     const CollectConfigSnapshot snapshot = SnapshotCollectConfig(cfg);
-    const fs::path model_root = ResolveCollectOutputDir(root_dir, snapshot.output_dir.c_str()) / ModelNameToFolder(model_name);
-    ui.resolved_output_dir = model_root.string();
+    const fs::path output_root = ResolveCollectOutputDir(root_dir, snapshot.output_dir.c_str());
+    if (output_root.empty())
+    {
+        ui.resolved_output_dir = "Not selected (saving disabled)";
+    }
+    else
+    {
+        const fs::path model_root = output_root / ModelNameToFolder(model_name);
+        ui.resolved_output_dir = model_root.string();
+    }
 
     std::lock_guard<std::mutex> lock(g_collectRuntimeMutex);
     ui.observed_frame_count = g_collectRuntimeState.frame_counter;

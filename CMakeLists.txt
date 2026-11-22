@@ -2,6 +2,11 @@ cmake_minimum_required(VERSION 3.24)
 
 project(sunone_aimbot_2 LANGUAGES C CXX)
 
+add_compile_definitions(
+    NOMINMAX
+    _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+)
+
 if(NOT WIN32)
     message(FATAL_ERROR "sunone_aimbot_2 currently supports Windows builds only.")
 endif()

@@ -6,6 +6,10 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+#images for games
+
+images/
+
 # Compiled Object files
 *.slo
 *.lo
