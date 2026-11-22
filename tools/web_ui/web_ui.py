@@ -4,6 +4,7 @@ import sys
 import ctypes
 import subprocess
 import shutil
+import threading
 from flask import Flask, render_template_string, request, redirect, flash, jsonify
 
 app = Flask(__name__)
@@ -404,7 +405,12 @@ HTML_TEMPLATE = """
                     Управление параметрами нод в файле <code>node_graphs.ini</code>
                 </div>
             </div>
-            <span class="badge">DirectML Engine</span>
+            <div style="display: flex; align-items: center; gap: 12px;">
+                <span class="badge">DirectML Engine</span>
+                <form method="POST" action="/shutdown" style="margin: 0;" onsubmit="return confirm('Вы уверены, что хотите остановить веб-сервер?');">
+                    <button type="submit" class="btn" style="padding: 6px 12px; font-size: 0.8rem; background: #dc2626; border-color: #ef4444; border-radius: 6px; box-shadow: none;">🛑 Остановить сервер</button>
+                </form>
+            </div>
         </div>
 
         {% with messages = get_flashed_messages() %}
@@ -635,6 +641,36 @@ def profile_save_as():
         except Exception as ex:
             flash(f"Ошибка сохранения профиля: {ex}")
     return redirect("/")
+
+@app.route("/shutdown", methods=["POST"])
+def shutdown():
+    def stop():
+        import time
+        time.sleep(0.5)
+        os._exit(0)
+    threading.Thread(target=stop).start()
+    return """
+    <!DOCTYPE html>
+    <html lang="ru">
+    <head>
+        <meta charset="UTF-8">
+        <title>Сервер остановлен</title>
+        <style>
+            body { background: #0f172a; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; text-align: center; }
+            .card { background: #1e293b; padding: 36px 48px; border-radius: 12px; border: 1px solid #334155; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5); }
+            h2 { color: #f87171; margin-top: 0; }
+            p { color: #94a3b8; font-size: 1.05rem; }
+        </style>
+    </head>
+    <body>
+        <div class="card">
+            <h2>🛑 Веб-сервер выключен</h2>
+            <p>Процесс сервера остановлен, память освобождена.</p>
+            <p style="font-size: 0.9rem; color: #64748b;">Эту вкладку можно закрыть.</p>
+        </div>
+    </body>
+    </html>
+    """
 
 @app.route("/api/browse_folder", methods=["POST"])
 def browse_folder():
