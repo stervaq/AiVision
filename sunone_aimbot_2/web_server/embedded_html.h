@@ -1,8 +1,9 @@
-#pragma once
+﻿#pragma once
+#include <string>
 
 namespace WebUI {
-    inline const char* GetEmbeddedHtml() {
-        return R"rawhtml(
+inline const std::string& GetEmbeddedHtml() {
+    static const std::string s_html = R"rawhtml(
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -545,26 +546,20 @@ namespace WebUI {
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_sens">Чувствительность</label>
                             <div class="slider-row">
-                                <input type="range" id="range_aim_sens" min="0.05" max="5.0" step="0.01" id="input_aim_sens" data-cfg="aim_sens" oninput="syncDual('aim_sens', this.value)">
-                                <input type="number" id="input_aim_sens" id="input_aim_sens" data-cfg="aim_sens" step="0.01" id="input_aim_sens" data-cfg="aim_sens" oninput="syncDual('aim_sens', this.value)">
+                                <input type="range" id="range_aim_sens" min="0.05" max="5.0" step="0.01" oninput="syncDual('aim_sens', this.value)">
+                                <input type="number" id="input_aim_sens" data-cfg="aim_sens" step="0.01" oninput="syncDual('aim_sens', this.value)">
                             </div>
                         </div>
-                        
 
                         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 18px;">
-                            
                             <div class="field-group" style="margin-bottom: 0;">
                                 <label class="field-label" data-i18n="field_fov_x">Зона FOV X</label>
-                                <input type="number" id="input_aim_fov_x" data-cfg="aim_fov_x" id="input_aim_fov_x" data-cfg="aim_fov_x" style="width: 100%; padding: 7px 10px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
+                                <input type="number" id="input_aim_fov_x" data-cfg="aim_fov_x" style="width: 100%; padding: 7px 10px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
                             </div>
-                            
-
-                            
                             <div class="field-group" style="margin-bottom: 0;">
                                 <label class="field-label" data-i18n="field_fov_y">Зона FOV Y</label>
-                                <input type="number" id="input_aim_fov_y" data-cfg="aim_fov_y" id="input_aim_fov_y" data-cfg="aim_fov_y" style="width: 100%; padding: 7px 10px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
+                                <input type="number" id="input_aim_fov_y" data-cfg="aim_fov_y" style="width: 100%; padding: 7px 10px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
                             </div>
-                            
                         </div>
                     </div>
 
@@ -589,15 +584,13 @@ namespace WebUI {
                             Лоб / Глаза (Хедшот)
                         </div>
 
-                        
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_head_offset">Смещение головы (Head Y)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_head_y_offset" min="-0.10" max="0.40" step="0.01" id="input_aim_head_y_offset" data-cfg="aim_head_y_offset" oninput="updateHeadOffset(this.value)">
-                                <input type="number" id="input_head_y_offset" id="input_aim_head_y_offset" data-cfg="aim_head_y_offset" step="0.01" id="input_aim_head_y_offset" data-cfg="aim_head_y_offset" oninput="updateHeadOffset(this.value)">
+                                <input type="range" id="range_aim_head_y_offset" min="-0.10" max="0.40" step="0.01" oninput="updateHeadOffset(this.value)">
+                                <input type="number" id="input_aim_head_y_offset" data-cfg="aim_head_y_offset" step="0.01" oninput="updateHeadOffset(this.value)">
                             </div>
                         </div>
-                        
                     </div>
                 </div>
             </div>
@@ -617,65 +610,53 @@ namespace WebUI {
                     </div>
 
                     <div class="card-grid" style="margin-top: 18px;">
-                        
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_min_speed">Мин. скорость (доводка)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_min_speed" min="0.01" max="0.5" step="0.01" id="input_speed_min_speed" data-cfg="speed_min_speed" oninput="updateSpeedParam('min_speed', this.value)">
-                                <input type="number" id="input_min_speed" id="input_speed_min_speed" data-cfg="speed_min_speed" step="0.01" id="input_speed_min_speed" data-cfg="speed_min_speed" oninput="updateSpeedParam('min_speed', this.value)">
+                                <input type="range" id="range_speed_min_speed" min="0.01" max="0.5" step="0.01" oninput="updateSpeedParam('speed_min_speed', this.value)">
+                                <input type="number" id="input_speed_min_speed" data-cfg="speed_min_speed" step="0.01" oninput="updateSpeedParam('speed_min_speed', this.value)">
                             </div>
                         </div>
-                        
 
-                        
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_max_speed">Макс. скорость (рывок)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_max_speed" min="0.05" max="1.5" step="0.01" id="input_speed_max_speed" data-cfg="speed_max_speed" oninput="updateSpeedParam('max_speed', this.value)">
-                                <input type="number" id="input_max_speed" id="input_speed_max_speed" data-cfg="speed_max_speed" step="0.01" id="input_speed_max_speed" data-cfg="speed_max_speed" oninput="updateSpeedParam('max_speed', this.value)">
+                                <input type="range" id="range_speed_max_speed" min="0.05" max="1.5" step="0.01" oninput="updateSpeedParam('speed_max_speed', this.value)">
+                                <input type="number" id="input_speed_max_speed" data-cfg="speed_max_speed" step="0.01" oninput="updateSpeedParam('speed_max_speed', this.value)">
                             </div>
                         </div>
-                        
 
-                        
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_near_radius">Радиус торможения (Near)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_near_radius" min="10" max="80" step="1" id="input_speed_near_radius" data-cfg="speed_near_radius" oninput="updateSpeedParam('near_radius', this.value)">
-                                <input type="number" id="input_near_radius" id="input_speed_near_radius" data-cfg="speed_near_radius" step="1" id="input_speed_near_radius" data-cfg="speed_near_radius" oninput="updateSpeedParam('near_radius', this.value)">
+                                <input type="range" id="range_speed_near_radius" min="10" max="80" step="1" oninput="updateSpeedParam('speed_near_radius', this.value)">
+                                <input type="number" id="input_speed_near_radius" data-cfg="speed_near_radius" step="1" oninput="updateSpeedParam('speed_near_radius', this.value)">
                             </div>
                         </div>
-                        
 
-                        
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_snap_radius">Радиус захвата (Snap)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_snap_radius" min="1" max="15" step="0.5" id="input_speed_snap_radius" data-cfg="speed_snap_radius" oninput="updateSpeedParam('snap_radius', this.value)">
-                                <input type="number" id="input_snap_radius" id="input_speed_snap_radius" data-cfg="speed_snap_radius" step="0.5" id="input_speed_snap_radius" data-cfg="speed_snap_radius" oninput="updateSpeedParam('snap_radius', this.value)">
+                                <input type="range" id="range_speed_snap_radius" min="1" max="15" step="0.5" oninput="updateSpeedParam('speed_snap_radius', this.value)">
+                                <input type="number" id="input_speed_snap_radius" data-cfg="speed_snap_radius" step="0.5" oninput="updateSpeedParam('speed_snap_radius', this.value)">
                             </div>
                         </div>
-                        
 
-                        
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_snap_boost">Множитель захвата (Boost)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_snap_boost" min="0.5" max="3.0" step="0.1" id="input_speed_snap_boost" data-cfg="speed_snap_boost" oninput="updateSpeedParam('snap_boost', this.value)">
-                                <input type="number" id="input_snap_boost" id="input_speed_snap_boost" data-cfg="speed_snap_boost" step="0.1" id="input_speed_snap_boost" data-cfg="speed_snap_boost" oninput="updateSpeedParam('snap_boost', this.value)">
+                                <input type="range" id="range_speed_snap_boost" min="0.5" max="3.0" step="0.1" oninput="updateSpeedParam('speed_snap_boost', this.value)">
+                                <input type="number" id="input_speed_snap_boost" data-cfg="speed_snap_boost" step="0.1" oninput="updateSpeedParam('speed_snap_boost', this.value)">
                             </div>
                         </div>
-                        
 
-                        
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_exponent">Плавность кривой (Exponent)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_exponent" min="1.0" max="4.0" step="0.1" id="input_speed_exponent" data-cfg="speed_exponent" oninput="updateSpeedParam('exponent', this.value)">
-                                <input type="number" id="input_exponent" id="input_speed_exponent" data-cfg="speed_exponent" step="0.1" id="input_speed_exponent" data-cfg="speed_exponent" oninput="updateSpeedParam('exponent', this.value)">
+                                <input type="range" id="range_speed_exponent" min="1.0" max="4.0" step="0.1" oninput="updateSpeedParam('speed_exponent', this.value)">
+                                <input type="number" id="input_speed_exponent" data-cfg="speed_exponent" step="0.1" oninput="updateSpeedParam('speed_exponent', this.value)">
                             </div>
                         </div>
-                        
                     </div>
                 </div>
             </div>
@@ -698,56 +679,45 @@ namespace WebUI {
                     </div>
 
                     <div class="card-grid" style="margin-top: 18px;">
-                        
                         <div class="toggle-row" style="grid-column: 1 / -1; background: var(--bg-card-subtle); padding: 12px 18px; border-radius: 8px;">
                             <span class="toggle-title" data-i18n="opt_enable_wind">Включить физику Windmouse</span>
                             <label class="switch">
-                                <input type="checkbox" id="check_wind_enabled" {% if essential.wind_enabled.val == '1' %}checked id="check_wind_enabled" data-cfg="wind_enabled">
+                                <input type="checkbox" id="check_wind_enabled" data-cfg="wind_enabled">
                                 <span class="slider-switch"></span>
                             </label>
-                            
                         </div>
-                        
 
-                        
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_wind_g">Тяга к цели (Gravity, G)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_wind_G" min="2" max="25" step="0.5" id="input_wind_wind_G" data-cfg="wind_wind_G" oninput="updateWindParam('wind_G', this.value)">
-                                <input type="number" id="input_wind_G" id="input_wind_wind_G" data-cfg="wind_wind_G" step="0.5" id="input_wind_wind_G" data-cfg="wind_wind_G" oninput="updateWindParam('wind_G', this.value)">
+                                <input type="range" id="range_wind_wind_G" min="2" max="25" step="0.5" oninput="updateWindParam('wind_wind_G', this.value)">
+                                <input type="number" id="input_wind_wind_G" data-cfg="wind_wind_G" step="0.5" oninput="updateWindParam('wind_wind_G', this.value)">
                             </div>
                         </div>
-                        
 
-                        
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_wind_w">Дрожание руки (Wind, W)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_wind_W" min="1" max="20" step="0.5" id="input_wind_wind_W" data-cfg="wind_wind_W" oninput="updateWindParam('wind_W', this.value)">
-                                <input type="number" id="input_wind_W" id="input_wind_wind_W" data-cfg="wind_wind_W" step="0.5" id="input_wind_wind_W" data-cfg="wind_wind_W" oninput="updateWindParam('wind_W', this.value)">
+                                <input type="range" id="range_wind_wind_W" min="1" max="20" step="0.5" oninput="updateWindParam('wind_wind_W', this.value)">
+                                <input type="number" id="input_wind_wind_W" data-cfg="wind_wind_W" step="0.5" oninput="updateWindParam('wind_wind_W', this.value)">
                             </div>
                         </div>
-                        
 
-                        
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_wind_d">Трение / Тормоз (Damping, D)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_wind_D" min="2" max="25" step="0.5" id="input_wind_wind_D" data-cfg="wind_wind_D" oninput="updateWindParam('wind_D', this.value)">
-                                <input type="number" id="input_wind_D" id="input_wind_wind_D" data-cfg="wind_wind_D" step="0.5" id="input_wind_wind_D" data-cfg="wind_wind_D" oninput="updateWindParam('wind_D', this.value)">
+                                <input type="range" id="range_wind_wind_D" min="2" max="25" step="0.5" oninput="updateWindParam('wind_wind_D', this.value)">
+                                <input type="number" id="input_wind_wind_D" data-cfg="wind_wind_D" step="0.5" oninput="updateWindParam('wind_wind_D', this.value)">
                             </div>
                         </div>
-                        
 
-                        
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_wind_m">Макс. шаг (Max Step, M)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_wind_M" min="2" max="25" step="0.5" id="input_wind_wind_M" data-cfg="wind_wind_M" oninput="updateWindParam('wind_M', this.value)">
-                                <input type="number" id="input_wind_M" id="input_wind_wind_M" data-cfg="wind_wind_M" step="0.5" id="input_wind_wind_M" data-cfg="wind_wind_M" oninput="updateWindParam('wind_M', this.value)">
+                                <input type="range" id="range_wind_wind_M" min="2" max="25" step="0.5" oninput="updateWindParam('wind_wind_M', this.value)">
+                                <input type="number" id="input_wind_wind_M" data-cfg="wind_wind_M" step="0.5" oninput="updateWindParam('wind_wind_M', this.value)">
                             </div>
                         </div>
-                        
                     </div>
                 </div>
             </div>
@@ -758,81 +728,63 @@ namespace WebUI {
                     <div class="card">
                         <div class="card-title" data-i18n="card_overlay">Оверлей экрана</div>
 
-                        
                         <div class="toggle-row">
                             <span class="toggle-title" data-i18n="opt_boxes">Рамки вокруг целей (Boxes)</span>
                             <label class="switch">
-                                <input type="checkbox" {% if essential.vis_draw_boxes.val == '1' %}checked id="check_vis_draw_boxes" data-cfg="vis_draw_boxes">
+                                <input type="checkbox" id="check_vis_draw_boxes" data-cfg="vis_draw_boxes">
                                 <span class="slider-switch"></span>
                             </label>
-                            
                         </div>
-                        
 
-                        
                         <div class="toggle-row">
                             <span class="toggle-title" data-i18n="opt_fov">Круг зоны захвата (FOV Circle)</span>
                             <label class="switch">
-                                <input type="checkbox" {% if essential.vis_draw_circle.val == '1' %}checked id="check_vis_draw_circle" data-cfg="vis_draw_circle">
+                                <input type="checkbox" id="check_vis_draw_circle" data-cfg="vis_draw_circle">
                                 <span class="slider-switch"></span>
                             </label>
-                            
                         </div>
-                        
 
-                        
                         <div class="toggle-row">
                             <span class="toggle-title" data-i18n="opt_correction">Демонстрация коррекции (Ball)</span>
                             <label class="switch">
-                                <input type="checkbox" {% if essential.vis_show_correction.val == '1' %}checked id="check_vis_show_correction" data-cfg="vis_show_correction">
+                                <input type="checkbox" id="check_vis_show_correction" data-cfg="vis_show_correction">
                                 <span class="slider-switch"></span>
                             </label>
-                            
                         </div>
-                        
 
-                        
                         <div class="toggle-row">
                             <span class="toggle-title" data-i18n="opt_future">Траектория упреждения (Trail)</span>
                             <label class="switch">
-                                <input type="checkbox" {% if essential.vis_draw_future.val == '1' %}checked id="check_vis_draw_future" data-cfg="vis_draw_future">
+                                <input type="checkbox" id="check_vis_draw_future" data-cfg="vis_draw_future">
                                 <span class="slider-switch"></span>
                             </label>
-                            
                         </div>
-                        
                     </div>
 
                     <div class="card">
                         <div class="card-title" data-i18n="card_vision">Детектор компьютерного зрения</div>
 
-                        
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_conf">Порог уверенности ИИ</label>
                             <div class="slider-row">
-                                <input type="range" id="range_conf" min="0.01" max="0.8" step="0.01" id="input_vision_confidence_threshold" data-cfg="vision_confidence_threshold" oninput="syncDual('conf', this.value)">
-                                <input type="number" id="input_conf" id="input_vision_confidence_threshold" data-cfg="vision_confidence_threshold" step="0.01" min="0.01" max="0.9" id="input_vision_confidence_threshold" data-cfg="vision_confidence_threshold" oninput="syncDual('conf', this.value)">
+                                <input type="range" id="range_vision_confidence_threshold" min="0.01" max="0.8" step="0.01" oninput="syncDual('vision_confidence_threshold', this.value)">
+                                <input type="number" id="input_vision_confidence_threshold" data-cfg="vision_confidence_threshold" step="0.01" min="0.01" max="0.9" oninput="syncDual('vision_confidence_threshold', this.value)">
                             </div>
                         </div>
-                        
 
-                        
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_res">Разрешение захвата</label>
-                            <select id="select_res" id="input_vision_detection_resolution" data-cfg="vision_detection_resolution" style="width: 100%; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
-                                <option value="160" {% if essential.vision_detection_resolution.val == '160' %}selected>160 px (Fast)</option>
-                                <option value="320" {% if essential.vision_detection_resolution.val == '320' %}selected>320 px (Balanced)</option>
-                                <option value="640" {% if essential.vision_detection_resolution.val == '640' %}selected>640 px (Long Range)</option>
+                            <select id="select_vision_detection_resolution" data-cfg="vision_detection_resolution" style="width: 100%; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
+                                <option value="160">160 px (Fast)</option>
+                                <option value="320">320 px (Balanced)</option>
+                                <option value="640">640 px (Long Range)</option>
                             </select>
                         </div>
-                        
 
-                        
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_fps">Ограничение FPS оверлея</label>
-                            <input type="number" id="input_vis_overlay_fps" data-cfg="vis_overlay_fps" id="input_vis_overlay_fps" data-cfg="vis_overlay_fps" style="width: 100%; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
+                            <input type="number" id="input_vis_overlay_fps" data-cfg="vis_overlay_fps" style="width: 100%; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
                         </div>
-                        
                     </div>
                 </div>
             </div>
@@ -842,46 +794,36 @@ namespace WebUI {
                 <div class="card">
                     <div class="card-title" data-i18n="card_dataset">Сбор датасета и авторазметка</div>
 
-                    
                     <div class="field-group">
                         <label class="field-label" data-i18n="field_out_dir">Папка сохранения</label>
                         <div style="display: flex; gap: 8px;">
-                            <input type="text" id="collect_dir_input" id="input_data_collect_output_dir" data-cfg="data_collect_output_dir" id="input_data_collect_output_dir" data-cfg="data_collect_output_dir" placeholder="D:/Datasets" style="flex: 1; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.9rem;">
+                            <input type="text" id="input_data_collect_output_dir" data-cfg="data_collect_output_dir" placeholder="./screenshots" style="flex: 1; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.9rem;">
                             <button type="button" class="btn btn-primary" onclick="browseFolder('input_data_collect_output_dir')" data-i18n="btn_browse">Обзор...</button>
-                            <button type="button" class="btn btn-secondary" onclick="document.getElementById('collect_dir_input').value=''" data-i18n="btn_clear">Очистить</button>
+                            <button type="button" class="btn btn-secondary" onclick="document.getElementById('input_data_collect_output_dir').value=''" data-i18n="btn_clear">Очистить</button>
                         </div>
                     </div>
-                    
 
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 16px;">
-                        
                         <div class="toggle-row" style="background: var(--bg-card-subtle); padding: 12px 16px; border-radius: 8px;">
                             <span class="toggle-title" data-i18n="opt_autolabel">Авторазметка YOLO (.txt)</span>
                             <label class="switch">
-                                <input type="checkbox" {% if essential.data_auto_label_data.val == '1' %}checked id="check_data_auto_label_data" data-cfg="data_auto_label_data">
+                                <input type="checkbox" id="check_data_auto_label_data" data-cfg="data_auto_label_data">
                                 <span class="slider-switch"></span>
                             </label>
-                            
                         </div>
-                        
 
-                        
                         <div class="toggle-row" style="background: var(--bg-card-subtle); padding: 12px 16px; border-radius: 8px;">
                             <span class="toggle-title" data-i18n="opt_record_fire">Запись только при стрельбе</span>
                             <label class="switch">
-                                <input type="checkbox" {% if essential.data_collect_only_when_aimbot_running.val == '1' %}checked id="check_data_collect_only_when_aimbot_running" data-cfg="data_collect_only_when_aimbot_running">
+                                <input type="checkbox" id="check_data_collect_only_when_aimbot_running" data-cfg="data_collect_only_when_aimbot_running">
                                 <span class="slider-switch"></span>
                             </label>
-                            
                         </div>
-                        
 
-                        
                         <div class="field-group" style="background: var(--bg-card-subtle); padding: 12px 16px; border-radius: 8px; margin-bottom: 0;">
                             <label class="field-label" data-i18n="field_interval">Интервал записи (каждый N-й кадр)</label>
-                            <input type="number" id="input_data_collect_save_every_n_frames" data-cfg="data_collect_save_every_n_frames" id="input_data_collect_save_every_n_frames" data-cfg="data_collect_save_every_n_frames" style="width: 100%; padding: 6px 10px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
+                            <input type="number" id="input_data_collect_save_every_n_frames" data-cfg="data_collect_save_every_n_frames" style="width: 100%; padding: 6px 10px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
                         </div>
-                        
                     </div>
                 </div>
             </div>
@@ -1100,7 +1042,7 @@ namespace WebUI {
         }
 
         function updateHeadOffset(val) {
-            syncDual('head_y_offset', val);
+            syncDual('aim_head_y_offset', val);
             const fval = parseFloat(val) || 0.1;
             const yPixel = 48 + fval * 90;
             const crosshair = document.getElementById('targetCrosshair');
@@ -1130,12 +1072,12 @@ namespace WebUI {
             const h = canvas.height;
             ctx.clearRect(0, 0, w, h);
 
-            const minSpeed = parseFloat(document.getElementById('input_min_speed')?.value) || 0.08;
-            const maxSpeed = parseFloat(document.getElementById('input_max_speed')?.value) || 0.3;
-            const nearRadius = parseFloat(document.getElementById('input_near_radius')?.value) || 25;
-            const snapRadius = parseFloat(document.getElementById('input_snap_radius')?.value) || 4;
-            const snapBoost = parseFloat(document.getElementById('input_snap_boost')?.value) || 1.0;
-            const exponent = parseFloat(document.getElementById('input_exponent')?.value) || 2.0;
+            const minSpeed = parseFloat(document.getElementById('input_speed_min_speed')?.value) || 0.08;
+            const maxSpeed = parseFloat(document.getElementById('input_speed_max_speed')?.value) || 0.3;
+            const nearRadius = parseFloat(document.getElementById('input_speed_near_radius')?.value) || 25;
+            const snapRadius = parseFloat(document.getElementById('input_speed_snap_radius')?.value) || 4;
+            const snapBoost = parseFloat(document.getElementById('input_speed_snap_boost')?.value) || 1.0;
+            const exponent = parseFloat(document.getElementById('input_speed_exponent')?.value) || 2.0;
 
             const padLeft = 60, padRight = 30, padTop = 30, padBottom = 40;
             const plotW = w - padLeft - padRight;
@@ -1213,10 +1155,10 @@ namespace WebUI {
         }
 
         function computeWindPath(seed = 1337) {
-            const G = parseFloat(document.getElementById('input_wind_G')?.value) || 14;
-            const W = parseFloat(document.getElementById('input_wind_W')?.value) || 8;
-            const D = parseFloat(document.getElementById('input_wind_D')?.value) || 11;
-            const M = parseFloat(document.getElementById('input_wind_M')?.value) || 10;
+            const G = parseFloat(document.getElementById('input_wind_wind_G')?.value) || 14;
+            const W = parseFloat(document.getElementById('input_wind_wind_W')?.value) || 8;
+            const D = parseFloat(document.getElementById('input_wind_wind_D')?.value) || 11;
+            const M = parseFloat(document.getElementById('input_wind_wind_M')?.value) || 10;
 
             const startX = 80, startY = 170;
             const targetX = 720, targetY = 70;
@@ -1298,17 +1240,6 @@ namespace WebUI {
             ctx.shadowBlur = 0;
         }
 
-        );
-                const data = await res.json();
-                if (data.folder) {
-                    document.getElementById(inputId).value = data.folder;
-                }
-            } catch (err) {
-                console.error(err);
-            }
-        }
-
-        
         function showToast(msg, isError = false) {
             const toast = document.getElementById('toast');
             if (!toast) return;
@@ -1328,58 +1259,30 @@ namespace WebUI {
                 const data = await res.json();
                 const p = data.params || {};
 
+                document.querySelectorAll('[data-cfg]').forEach(el => {
+                    const cfgKey = el.getAttribute('data-cfg');
+                    if (p[cfgKey] !== undefined) {
+                        const val = p[cfgKey];
+                        if (el.type === 'checkbox') {
+                            el.checked = (val === '1' || val === 1 || val === true);
+                        } else {
+                            el.value = val;
+                        }
+                    }
+                });
+
+                // Dual slider syncs
                 for (const [key, val] of Object.entries(p)) {
-                    const input = document.getElementById('input_' + key);
                     const range = document.getElementById('range_' + key);
-                    const check = document.getElementById('check_' + key);
-                    const select = document.getElementById('select_' + key);
-
-                    if (input) input.value = val;
                     if (range) range.value = val;
-                    if (check) check.checked = (val === '1' || val === 1 || val === true);
-                    if (select) select.value = val;
                 }
 
-                // Range syncs
-                if (p.aim_sens && document.getElementById('range_aim_sens')) {
-                    document.getElementById('range_aim_sens').value = p.aim_sens;
+                if (p.aim_head_y_offset) {
+                    updateHeadOffset(p.aim_head_y_offset);
                 }
-                if (p.aim_head_y_offset && document.getElementById('range_head_y_offset')) {
-                    document.getElementById('range_head_y_offset').value = p.aim_head_y_offset;
-                }
-                if (p.speed_min_speed && document.getElementById('range_min_speed')) {
-                    document.getElementById('range_min_speed').value = p.speed_min_speed;
-                }
-                if (p.speed_max_speed && document.getElementById('range_max_speed')) {
-                    document.getElementById('range_max_speed').value = p.speed_max_speed;
-                }
-                if (p.speed_near_radius && document.getElementById('range_near_radius')) {
-                    document.getElementById('range_near_radius').value = p.speed_near_radius;
-                }
-                if (p.speed_snap_radius && document.getElementById('range_snap_radius')) {
-                    document.getElementById('range_snap_radius').value = p.speed_snap_radius;
-                }
-                if (p.speed_snap_boost && document.getElementById('range_snap_boost')) {
-                    document.getElementById('range_snap_boost').value = p.speed_snap_boost;
-                }
-                if (p.speed_exponent && document.getElementById('range_exponent')) {
-                    document.getElementById('range_exponent').value = p.speed_exponent;
-                }
-                if (p.wind_wind_G && document.getElementById('range_wind_G')) {
-                    document.getElementById('range_wind_G').value = p.wind_wind_G;
-                }
-                if (p.wind_wind_W && document.getElementById('range_wind_W')) {
-                    document.getElementById('range_wind_W').value = p.wind_wind_W;
-                }
-                if (p.wind_wind_D && document.getElementById('range_wind_D')) {
-                    document.getElementById('range_wind_D').value = p.wind_wind_D;
-                }
-                if (p.wind_wind_M && document.getElementById('range_wind_M')) {
-                    document.getElementById('range_wind_M').value = p.wind_wind_M;
-                }
-                if (p.vision_confidence_threshold && document.getElementById('range_conf')) {
-                    document.getElementById('range_conf').value = p.vision_confidence_threshold;
-                }
+
+                drawSpeedCurve();
+                drawWindMouse();
 
                 // Profiles
                 const sel = document.getElementById('profile_select');
@@ -1391,14 +1294,9 @@ namespace WebUI {
                         sel.appendChild(opt);
                     });
                 }
-
-                if (typeof drawSpeedCurve === 'function') drawSpeedCurve();
-                if (typeof drawWindMouse === 'function') drawWindMouse();
-                if (typeof updateHeadOffset === 'function' && p.aim_head_y_offset) {
-                    updateHeadOffset(p.aim_head_y_offset);
-                }
             } catch(e) {
                 console.error("Failed to load config:", e);
+                showToast(currentLang === 'ru' ? 'Ошибка загрузки конфига' : 'Config load error', true);
             }
         }
 
@@ -1408,7 +1306,7 @@ namespace WebUI {
                 const key = el.getAttribute('data-cfg');
                 if (el.type === 'checkbox') {
                     payload[key] = el.checked ? '1' : '0';
-                } else if (el.id.startsWith('input_') || el.tagName === 'SELECT') {
+                } else {
                     payload[key] = el.value;
                 }
             });
@@ -1500,5 +1398,7 @@ namespace WebUI {
 </body>
 </html>
 )rawhtml";
-    }
+    return s_html;
 }
+}
+

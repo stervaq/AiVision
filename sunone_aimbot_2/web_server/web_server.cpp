@@ -43,9 +43,29 @@ static const char* CONFIG_INI_FILE = "config.ini";
 static const char* PROFILES_DIR = "profiles";
 static const char* HTML_FILE = "web_ui.html";
 
+static std::filesystem::path GetExeDir() {
+    wchar_t exePath[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
+        return std::filesystem::path(exePath).parent_path();
+    }
+    return std::filesystem::current_path();
+}
+
+static std::filesystem::path ResolvePath(const std::string& filename) {
+    if (std::filesystem::exists(filename)) {
+        return filename;
+    }
+    auto p = GetExeDir() / filename;
+    if (std::filesystem::exists(p)) {
+        return p;
+    }
+    return filename;
+}
+
 static std::string GetHtmlContent() {
-    if (std::filesystem::exists(HTML_FILE)) {
-        std::ifstream f(HTML_FILE, std::ios::binary);
+    auto path = ResolvePath(HTML_FILE);
+    if (std::filesystem::exists(path)) {
+        std::ifstream f(path, std::ios::binary);
         if (f) {
             std::stringstream ss;
             ss << f.rdbuf();
@@ -57,8 +77,9 @@ static std::string GetHtmlContent() {
 
 static std::vector<std::string> GetProfilesList() {
     std::vector<std::string> profiles;
-    if (std::filesystem::exists(PROFILES_DIR)) {
-        for (const auto& entry : std::filesystem::directory_iterator(PROFILES_DIR)) {
+    auto dir = ResolvePath(PROFILES_DIR);
+    if (std::filesystem::exists(dir)) {
+        for (const auto& entry : std::filesystem::directory_iterator(dir)) {
             if (entry.is_regular_file() && entry.path().extension() == ".ini") {
                 profiles.push_back(entry.path().stem().string());
             }
@@ -70,7 +91,7 @@ static std::vector<std::string> GetProfilesList() {
 
 static json LoadConfigJson() {
     json params = json::object();
-    std::ifstream file(CONFIG_FILE);
+    std::ifstream file(ResolvePath(CONFIG_FILE));
     if (file) {
         std::string line;
         std::string currentPage = "Aim Graph";
@@ -159,7 +180,8 @@ static void TriggerApplicationReload() {
 }
 
 static bool SaveConfigJson(const json& payload) {
-    std::ifstream file(CONFIG_FILE);
+    auto configPath = ResolvePath(CONFIG_FILE);
+    std::ifstream file(configPath);
     if (!file) return false;
 
     std::vector<std::string> lines;
@@ -258,7 +280,7 @@ static bool SaveConfigJson(const json& payload) {
         }
     }
 
-    std::ofstream outFile(CONFIG_FILE, std::ios::binary);
+    std::ofstream outFile(configPath, std::ios::binary);
     if (!outFile) return false;
     for (const auto& l : lines) {
         outFile << l << "\n";
@@ -266,9 +288,10 @@ static bool SaveConfigJson(const json& payload) {
     outFile.close();
 
     // Sync config.ini if collect_output_dir changed
-    if (!savedCollectDir.empty() && std::filesystem::exists(CONFIG_INI_FILE)) {
+    auto iniPath = ResolvePath(CONFIG_INI_FILE);
+    if (!savedCollectDir.empty() && std::filesystem::exists(iniPath)) {
         try {
-            std::ifstream iniIn(CONFIG_INI_FILE);
+            std::ifstream iniIn(iniPath);
             std::string iniContent((std::istreambuf_iterator<char>(iniIn)), std::istreambuf_iterator<char>());
             iniIn.close();
 
@@ -278,7 +301,7 @@ static bool SaveConfigJson(const json& payload) {
                 "collect_output_dir = " + savedCollectDir
             );
 
-            std::ofstream iniOut(CONFIG_INI_FILE);
+            std::ofstream iniOut(iniPath);
             iniOut << iniContent;
         } catch (...) {}
     }
@@ -365,9 +388,10 @@ void StartWebServer(int port) {
             json body = json::parse(req.body);
             std::string name = body.value("name", "");
             if (!name.empty()) {
-                std::string src = std::string(PROFILES_DIR) + "/" + name + ".ini";
+                auto src = ResolvePath(PROFILES_DIR) / (name + ".ini");
+                auto targetConfig = ResolvePath(CONFIG_FILE);
                 if (std::filesystem::exists(src)) {
-                    std::filesystem::copy_file(src, CONFIG_FILE, std::filesystem::copy_options::overwrite_existing);
+                    std::filesystem::copy_file(src, targetConfig, std::filesystem::copy_options::overwrite_existing);
                     TriggerApplicationReload();
                     res.set_content(R"({"status":"ok"})", "application/json; charset=utf-8");
                     return;
@@ -388,9 +412,12 @@ void StartWebServer(int port) {
             std::string name = body.value("name", "");
             // Sanitize name
             name = std::regex_replace(name, std::regex(R"([^\w\s\-\.])"), "");
-            if (!name.empty() && std::filesystem::exists(CONFIG_FILE)) {
-                std::string dest = std::string(PROFILES_DIR) + "/" + name + ".ini";
-                std::filesystem::copy_file(CONFIG_FILE, dest, std::filesystem::copy_options::overwrite_existing);
+            auto currentConfig = ResolvePath(CONFIG_FILE);
+            if (!name.empty() && std::filesystem::exists(currentConfig)) {
+                auto profilesDir = ResolvePath(PROFILES_DIR);
+                std::filesystem::create_directories(profilesDir);
+                auto dest = profilesDir / (name + ".ini");
+                std::filesystem::copy_file(currentConfig, dest, std::filesystem::copy_options::overwrite_existing);
                 res.set_content(R"({"status":"ok"})", "application/json; charset=utf-8");
                 return;
             }
@@ -417,6 +444,9 @@ void StartWebServer(int port) {
             TriggerApplicationExit();
         }).detach();
     });
+
+    std::error_code ec;
+    std::filesystem::current_path(GetExeDir(), ec);
 
     g_isRunning.store(true);
 
