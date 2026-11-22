@@ -12,6 +12,7 @@
 
 #include "web_server.h"
 #include "embedded_html.h"
+#include "../auth/license_auth.h"
 #include "sunone_aimbot_2.h"
 #include "capture/capture.h"
 #include "overlay/node_editor.h"
@@ -444,6 +445,18 @@ void StartWebServer(int port) {
     g_server->Post("/api/browse_folder", [](const httplib::Request&, httplib::Response& res) {
         std::string folder = PickFolderNative();
         json out = {{"folder", folder}};
+        res.set_content(out.dump(), "application/json; charset=utf-8");
+    });
+
+    // API: License info
+    g_server->Get("/api/license", [](const httplib::Request&, httplib::Response& res) {
+        auto auth = LicenseAuth::GetCachedAuthInfo();
+        std::string hwidShort = auth.hwid.length() > 16 ? auth.hwid.substr(0, 16) + "..." : auth.hwid;
+        json out = {
+            {"status", auth.success ? "active" : "unverified"},
+            {"expiry", auth.expiry.empty() ? "Permanent" : auth.expiry},
+            {"hwid", hwidShort}
+        };
         res.set_content(out.dump(), "application/json; charset=utf-8");
     });
 

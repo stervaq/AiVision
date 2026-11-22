@@ -301,6 +301,7 @@ set(AIMBOT_SOURCES
     "${SRC_DIR}/scr/data_collector.cpp"
     "${SRC_DIR}/scr/other_tools.cpp"
     "${SRC_DIR}/web_server/web_server.cpp"
+    "${SRC_DIR}/auth/license_auth.cpp"
     "${SRC_DIR}/sunone_aimbot_2.cpp"
 )
 
@@ -463,6 +464,7 @@ target_link_libraries(ai PRIVATE
     WindowsApp
     advapi32
     ws2_32
+    winhttp
 )
 
 if(NOT AIMBOT_USE_CUDA)

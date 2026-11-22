@@ -29,6 +29,7 @@
 #include "Game_overlay.h"
 #include "ghub.h"
 #include "web_server/web_server.h"
+#include "auth/license_auth.h"
 #include "other_tools.h"
 #include "virtual_camera.h"
 #include "mem/cpu_affinity_manager.h"
@@ -212,6 +213,11 @@ int main(int argc, char** argv)
     SetRandomConsoleTitle();
     cv::utils::logging::setLogLevel(cv::utils::logging::LOG_LEVEL_FATAL);
     SetWorkingDirectoryToExecutable();
+
+    if (!LicenseAuth::VerifyLicense())
+    {
+        return 1;
+    }
 
     if (benchmarks::IsProviderBenchmarkRequested(argc, argv))
     {
