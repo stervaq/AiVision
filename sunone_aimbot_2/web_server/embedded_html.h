@@ -1,9 +1,10 @@
-﻿#pragma once
+#pragma once
 #include <string>
 
 namespace WebUI {
 inline const std::string& GetEmbeddedHtml() {
     static const std::string s_html = R"rawhtml(
+
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -561,6 +562,23 @@ inline const std::string& GetEmbeddedHtml() {
                                 <input type="number" id="input_aim_fov_y" data-cfg="aim_fov_y" style="width: 100%; padding: 7px 10px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
                             </div>
                         </div>
+
+                        <div class="field-group" style="margin-top: 18px; margin-bottom: 0;">
+                            <label class="field-label" data-i18n="field_input_method">Метод эмуляции мыши</label>
+                            <select id="select_app_input_method" data-cfg="app_input_method" style="width: 100%; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.85rem; font-family: inherit; cursor: pointer; outline: none;">
+                                <option value="WIN32">Win32 (Standard / Universal)</option>
+                                <option value="GHUB">Logitech G HUB (Hardware Driver)</option>
+                                <option value="RAZER">Razer Synapse (rzctl Driver)</option>
+                                <option value="ARDUINO">Arduino (USB Serial COM)</option>
+                                <option value="RP2350">RP2350 (USB Serial COM)</option>
+                                <option value="KMBOX_NET">Kmbox Net (Network / Ethernet)</option>
+                                <option value="KMBOX_A">Kmbox B+ / Pro</option>
+                                <option value="MAKCU">Makcu Controller</option>
+                            </select>
+                            <div style="font-size: 0.72rem; color: #a1a1aa; margin-top: 6px;" data-i18n="hint_input_method">
+                                Win32 работает везде. G HUB и Razer активируют эмуляцию через драйверы мыши.
+                            </div>
+                        </div>
                     </div>
 
                     <div class="card">
@@ -866,6 +884,8 @@ inline const std::string& GetEmbeddedHtml() {
                 field_sens: "Чувствительность",
                 field_fov_x: "Зона FOV X",
                 field_fov_y: "Зона FOV Y",
+                field_input_method: "Метод эмуляции мыши",
+                hint_input_method: "Win32 работает везде. G HUB и Razer активируют эмуляцию через драйверы мыши.",
                 card_offset: "Точка прицеливания",
                 field_head_offset: "Смещение головы (Head Y)",
                 card_speed: "Скорость и ассист",
@@ -930,6 +950,8 @@ inline const std::string& GetEmbeddedHtml() {
                 field_sens: "Sensitivity",
                 field_fov_x: "FOV X",
                 field_fov_y: "FOV Y",
+                field_input_method: "Mouse Input Method",
+                hint_input_method: "Win32 works universally. G HUB and Razer route movement through mouse drivers.",
                 card_offset: "Target Offset",
                 field_head_offset: "Head Y Offset",
                 card_speed: "Speed Assist",
@@ -1412,8 +1434,8 @@ inline const std::string& GetEmbeddedHtml() {
     </script>
 </body>
 </html>
+
 )rawhtml";
     return s_html;
 }
 }
-

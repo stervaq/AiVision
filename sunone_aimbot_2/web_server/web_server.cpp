@@ -161,6 +161,25 @@ static json LoadConfigJson() {
         }
     }
 
+    // Read input_method from config.ini
+    std::string inputMethod = "WIN32";
+    try {
+        auto iniPath = ResolvePath(CONFIG_INI_FILE);
+        std::ifstream iniFile(iniPath);
+        if (iniFile) {
+            std::string l;
+            std::regex imRegex(R"(^\s*input_method\s*=\s*([A-Za-z0-9_]+))");
+            while (std::getline(iniFile, l)) {
+                std::smatch match;
+                if (std::regex_search(l, match, imRegex)) {
+                    inputMethod = match[1].str();
+                    break;
+                }
+            }
+        }
+    } catch (...) {}
+    params["app_input_method"] = inputMethod;
+
     json root;
     root["params"] = params;
     root["profiles"] = GetProfilesList();
@@ -310,6 +329,15 @@ static bool SaveConfigJson(const json& payload) {
                     iniContent,
                     std::regex(R"(collect_data_while_playing\s*=.*)"),
                     "collect_data_while_playing = " + enVal
+                );
+            }
+
+            if (payload.contains("app_input_method") && payload["app_input_method"].is_string()) {
+                std::string mVal = payload["app_input_method"].get<std::string>();
+                iniContent = std::regex_replace(
+                    iniContent,
+                    std::regex(R"(input_method\s*=.*)"),
+                    "input_method = " + mVal
                 );
             }
 
