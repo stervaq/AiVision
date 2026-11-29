@@ -802,7 +802,7 @@ const std::vector<Definition>& definitions()
     defs[static_cast<size_t>(K::Target)].parameters.push_back({"legacy_camera_compensation","Legacy camera compensation",1,0,1,P::Boolean});
     defs[static_cast<size_t>(K::TargetNearest)].parameters=selection(false,1);
     defs[static_cast<size_t>(K::TargetTracker)].parameters=selection(false,2);
-    defs[static_cast<size_t>(K::TrackDetections)].parameters={{"class_player","Body class",0,0,100000,P::Integer},{"class_head","Head class",1,0,100000,P::Integer},{"max_missed_frames","Missed frame limit",6,0,120,P::Integer}};
+    defs[static_cast<size_t>(K::TrackDetections)].parameters={{"class_player","Body class",0,0,100000,P::Integer},{"class_head","Head class",1,0,100000,P::Integer},{"max_missed_frames","Missed frame limit",6,0,120,P::Integer},{"min_hits","Confirm frames",1,1,30,P::Integer}};
     for(const auto& entry:std::vector<std::pair<K,const char*>>{{K::Target,"Target (combined)"},{K::TargetNearest,"Nearest target (combined)"},{K::TargetTracker,"Track target (combined)"},
         {K::AimPoint,"Aim point (combined)"},{K::ScopeCheck,"Scope check (combined)"},{K::Prediction,"Prediction (combined)"}})
     {defs[static_cast<size_t>(entry.first)].title=entry.second;defs[static_cast<size_t>(entry.first)].category="Combined nodes";}
@@ -1396,7 +1396,12 @@ bool expandProcessingNodes(Graph& graph)
             if(!simple)continue;
             const K kind=parameter(old,"mode")==2?K::TrackDetections:K::ChooseTarget;
             Node replacement=defaultNode(kind,id,old.x,old.y);replacement.disabled=old.disabled;replacement.collapsed=old.collapsed;
-            for(const auto& spec:definition(kind).parameters)replacement.parameters[spec.key]=parameter(old,spec.key);
+            for(const auto& spec:definition(kind).parameters)
+            {
+                const bool hasOld=old.parameters.count(spec.key)!=0||
+                    std::any_of(def.parameters.begin(),def.parameters.end(),[&](const ParameterSpec& p){return p.key==spec.key;});
+                replacement.parameters[spec.key]=hasOld?std::clamp(parameter(old,spec.key),spec.minValue,spec.maxValue):spec.defaultValue;
+            }
             for(auto it=graph.links.begin();it!=graph.links.end();)
             {
                 if(it->toNode!=id){++it;continue;}

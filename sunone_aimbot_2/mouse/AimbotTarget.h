@@ -29,6 +29,7 @@ struct TargetSelectionSettings
     double bodyOffset = 0.15;
     double headOffset = 0.05;
     int maxMissedFrames = 6;
+    int minHitsToLock = 1;
 };
 
 AimbotTarget* sortTargets(
@@ -120,6 +121,7 @@ private:
     int nextId_ = 1;
     int lockedTrackId_ = -1;
     int maxMissedFrames_ = 6;
+    int minHitsToLock_ = 1;
     double frameDtMeanSec_ = 1.0 / 60.0;
     std::chrono::steady_clock::time_point lastTrackerFrameTime_{};
 };

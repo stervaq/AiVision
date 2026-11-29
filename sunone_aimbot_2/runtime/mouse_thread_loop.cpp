@@ -240,6 +240,7 @@ void mouseThreadFunction(MouseThread& mouseThread)
             settings.preferHead=NodeGraph::parameter(node,"prefer_head")!=0;
             settings.mergeHeadBody=NodeGraph::parameter(node,"merge_head_body")!=0;
             settings.maxMissedFrames=static_cast<int>(NodeGraph::parameter(node,"max_missed_frames"));
+            settings.minHitsToLock=std::max(1,static_cast<int>(NodeGraph::parameter(node,"min_hits")));
             const bool disableHeadshot=NodeGraph::parameter(node,"disable_headshot")!=0;
             const auto now=std::chrono::steady_clock::now();
             if(state.version!=stream->version)

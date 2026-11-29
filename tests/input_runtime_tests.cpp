@@ -985,6 +985,70 @@ void selectionNodesUseTheirOwnFilteredStreams()
     }
     require(matched,"Each selection node must consume its own filtered list, class and confidence");
 }
+void trackDetectionsRequiresConfirmedHitsAndKeepsLock()
+{
+    TargetSelectionSettings settings;
+    settings.maxMissedFrames = 2;
+    settings.minHitsToLock = 3;
+    settings.filterClasses = false;
+    settings.applyOffsets = false;
+
+    MultiTargetTracker tracker;
+    const auto t0 = Clock::now();
+    // Frame 1: a 1-frame phantom detection must not acquire a lock.
+    tracker.update({cv::Rect(210, 120, 20, 40)}, {0}, 320, 320, false, true, settings, {0.35f}, t0);
+    LockedTargetInfo info;
+    require(!tracker.getLockedTarget(info), "Single-frame phantom detection should not lock with minHitsToLock=3");
+
+    // Real target appears away from center, takes 3 frames to confirm, then locks.
+    const cv::Rect realBox(80, 120, 40, 80);
+    tracker.update({realBox}, {0}, 320, 320, false, true, settings, {0.85f}, t0 + 5ms);
+    require(!tracker.getLockedTarget(info), "Target should wait until minHitsToLock frames before locking");
+    tracker.update({realBox}, {0}, 320, 320, false, true, settings, {0.85f}, t0 + 10ms);
+    require(!tracker.getLockedTarget(info), "Second hit must still wait for 3rd confirmation frame");
+    tracker.update({realBox}, {0}, 320, 320, false, true, settings, {0.85f}, t0 + 15ms);
+    require(tracker.getLockedTarget(info) && info.target.x == realBox.x, "Third hit must confirm and lock the real target");
+
+    // Once locked, even a closer confirmed target near center must not steal lock while keepCurrentLock=true.
+    const cv::Rect closerDecoy(145, 120, 40, 80);
+    for (int i = 0; i < 4; ++i)
+    {
+        tracker.update({realBox, closerDecoy}, {0, 0}, 320, 320, false, true, settings, {0.85f, 0.90f}, t0 + 20ms + i * 5ms);
+        require(tracker.getLockedTarget(info) && info.target.x == realBox.x, "Locked track must not switch to decoy while aim lock is held");
+    }
+
+    // After disappearing past maxMissedFrames + lockedBonus (2 + 2 = 4 missed frames), lock drops cleanly.
+    for (int miss = 1; miss <= 5; ++miss)
+        tracker.update({}, {}, 320, 320, false, true, settings, {}, t0 + 40ms + miss * 5ms);
+    require(!tracker.getLockedTarget(info), "Locked target must drop once missed frames exceed allowed limit");
+
+    // A locked head track must not steal an adjacent static target 45px away during a brief blink.
+    MultiTargetTracker headTracker;
+    TargetSelectionSettings headSettings = settings;
+    headSettings.mergeHeadBody = false;
+    headSettings.maxMissedFrames = 10;
+    headSettings.minHitsToLock = 3;
+    const cv::Rect headA(100, 120, 18, 18);
+    const cv::Rect headB(145, 120, 18, 18);
+    for (int f = 0; f < 3; ++f)
+        headTracker.update({headA}, {1}, 320, 320, false, true, headSettings, {0.80f}, t0 + f * 4ms);
+    require(headTracker.getLockedTarget(info) && info.target.x == headA.x, "Head A should be locked");
+    headTracker.update({headB}, {1}, 320, 320, false, true, headSettings, {0.85f}, t0 + 16ms);
+    require(headTracker.getLockedTarget(info) && info.target.x == headA.x && !info.observedThisFrame,
+        "Locked head track must hold identity instead of jumping 45px onto neighbor head");
+
+    // When a locked head disappears for a frame while its own body remains visible, keep lock via body and recover head.
+    const cv::Rect bodyA(88, 118, 42, 84);
+    headTracker.update({bodyA}, {0}, 320, 320, false, true, headSettings, {0.90f}, t0 + 20ms);
+    require(headTracker.getLockedTarget(info) && info.observedThisFrame && info.target.classId == 0,
+        "Locked head track must continue tracking its parent body when head drops");
+    headTracker.update({headA, bodyA}, {1, 0}, 320, 320, false, true, headSettings, {0.88f, 0.90f}, t0 + 24ms);
+    require(headTracker.getLockedTarget(info) && info.observedThisFrame && info.target.classId == 1,
+        "Locked track must smoothly reattach to head when head reappears");
+
+    const auto node = NodeGraph::defaultNode(NodeGraph::NodeKind::TrackDetections, 1);
+    require(NodeGraph::parameter(node, "min_hits") == 1.0, "TrackDetections default min_hits must preserve 1-frame compatibility");
+}
 void applicationReloadPreservesGraphSettings()
 {
     resetFixture();Config current=config;current.capture_method="duplication_api";current.ai_model="graph.onnx";current.capture_fps=91;current.arduino_port="COM4";
@@ -1050,6 +1114,7 @@ int main()
         ,{ "queue cancel keeps other wind state", cancelingAimQueueKeepsOtherWindState }
         ,{ "shoot prediction survives inactive aim", predictionInShootBranchSurvivesInactiveAim }
         ,{ "selection nodes use filtered streams", selectionNodesUseTheirOwnFilteredStreams }
+        ,{ "tracker confirmation prevents phantom locks", trackDetectionsRequiresConfirmedHitsAndKeepsLock }
     };
     try
     {
