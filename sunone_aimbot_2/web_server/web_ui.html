@@ -541,25 +541,39 @@
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_sens">Чувствительность</label>
                             <div class="slider-row">
-                                <input type="range" id="range_aim_sens" min="0.05" max="5.0" step="0.01" oninput="syncDual('aim_sens', this.value)">
-                                <input type="number" id="input_aim_sens" data-cfg="aim_sens" step="0.01" oninput="syncDual('aim_sens', this.value)">
+                                <input type="range" id="range_aim_sens" min="0.01" max="20.0" step="0.01" oninput="syncDual('aim_sens', this.value)">
+                                <input type="number" id="input_aim_sens" data-cfg="aim_sens" min="0.01" step="any" oninput="syncDual('aim_sens', this.value)">
                             </div>
                         </div>
 
                         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 18px;">
                             <div class="field-group" style="margin-bottom: 0;">
                                 <label class="field-label" data-i18n="field_fov_x">Зона FOV X</label>
-                                <input type="number" id="input_aim_fov_x" data-cfg="aim_fov_x" style="width: 100%; padding: 7px 10px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
+                                <input type="number" id="input_aim_fov_x" data-cfg="aim_fov_x" step="any" style="width: 100%; padding: 7px 10px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
                             </div>
                             <div class="field-group" style="margin-bottom: 0;">
                                 <label class="field-label" data-i18n="field_fov_y">Зона FOV Y</label>
-                                <input type="number" id="input_aim_fov_y" data-cfg="aim_fov_y" style="width: 100%; padding: 7px 10px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
+                                <input type="number" id="input_aim_fov_y" data-cfg="aim_fov_y" step="any" style="width: 100%; padding: 7px 10px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
                             </div>
+                        </div>
+
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px;">
+                            <div class="field-group" style="margin-bottom: 0;">
+                                <label class="field-label" data-i18n="field_yaw">Множитель Yaw (X)</label>
+                                <input type="number" id="input_aim_yaw" data-cfg="aim_yaw" min="0.00001" step="any" style="width: 100%; padding: 7px 10px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
+                            </div>
+                            <div class="field-group" style="margin-bottom: 0;">
+                                <label class="field-label" data-i18n="field_pitch">Множитель Pitch (Y)</label>
+                                <input type="number" id="input_aim_pitch" data-cfg="aim_pitch" min="0.00001" step="any" style="width: 100%; padding: 7px 10px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff;">
+                            </div>
+                        </div>
+                        <div style="font-size: 0.71rem; color: #a1a1aa; margin-top: 6px;" data-i18n="hint_yaw_pitch">
+                            Калибровка угла поворота под игру (например, 0.044 для Deadlock/Source или своё значение под другую игру).
                         </div>
 
                         <div class="field-group" style="margin-top: 18px; margin-bottom: 0;">
                             <label class="field-label" data-i18n="field_input_method">Метод эмуляции мыши</label>
-                            <select id="select_app_input_method" data-cfg="app_input_method" style="width: 100%; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.85rem; font-family: inherit; cursor: pointer; outline: none;">
+                            <select id="select_app_input_method" data-cfg="app_input_method" onchange="toggleMakcuPanel()" style="width: 100%; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.85rem; font-family: inherit; cursor: pointer; outline: none;">
                                 <option value="WIN32">Win32 (Standard / Universal)</option>
                                 <option value="GHUB">Logitech G HUB (Hardware Driver)</option>
                                 <option value="RAZER">Razer Synapse (rzctl Driver)</option>
@@ -571,6 +585,31 @@
                             </select>
                             <div style="font-size: 0.72rem; color: #a1a1aa; margin-top: 6px;" data-i18n="hint_input_method">
                                 Win32 работает везде. G HUB и Razer активируют эмуляцию через драйверы мыши.
+                            </div>
+
+                            <div id="makcu_settings_panel" style="display: none; margin-top: 14px; padding: 14px; background: var(--bg-card-subtle); border: 1px solid var(--border); border-radius: 8px;">
+                                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+                                    <span style="font-size: 0.82rem; font-weight: 600; color: #e4e4e7;" data-i18n="makcu_panel_title">Настройки Makcu</span>
+                                    <span id="makcu_status_badge" style="font-size: 0.72rem; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: rgba(244, 63, 94, 0.14); color: #f43f5e;">○ Отключено</span>
+                                </div>
+
+                                <div class="field-group" style="margin-bottom: 12px;">
+                                    <label class="field-label" data-i18n="field_makcu_port">COM-порт Makcu</label>
+                                    <select id="select_app_makcu_port" data-cfg="app_makcu_port" style="width: 100%; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.85rem; font-family: inherit; cursor: pointer; outline: none;">
+                                        <option value="COM0">COM0</option>
+                                    </select>
+                                </div>
+
+                                <div class="toggle-row" style="padding: 8px 0 0 0; border-top: 1px solid var(--border);">
+                                    <span class="toggle-title" style="font-size: 0.82rem;" data-i18n="opt_makcu_enable_keys">Читать кнопки мыши с платы Makcu</span>
+                                    <label class="switch">
+                                        <input type="checkbox" id="check_app_makcu_enable_keys" data-cfg="app_makcu_enable_keys">
+                                        <span class="slider-switch"></span>
+                                    </label>
+                                </div>
+                                <div style="font-size: 0.71rem; color: #a1a1aa; margin-top: 6px;" data-i18n="hint_makcu_enable_keys">
+                                    Включайте, если физическая мышь подключена напрямую в Makcu. Если мышь в ПК — оставьте выкл.
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -878,8 +917,17 @@
                 field_sens: "Чувствительность",
                 field_fov_x: "Зона FOV X",
                 field_fov_y: "Зона FOV Y",
+                field_yaw: "Множитель Yaw (X)",
+                field_pitch: "Множитель Pitch (Y)",
+                hint_yaw_pitch: "Калибровка угла поворота под игру (например, 0.044 для Deadlock/Source или своё значение под другую игру).",
                 field_input_method: "Метод эмуляции мыши",
                 hint_input_method: "Win32 работает везде. G HUB и Razer активируют эмуляцию через драйверы мыши.",
+                makcu_panel_title: "Настройки Makcu",
+                field_makcu_port: "COM-порт Makcu",
+                opt_makcu_enable_keys: "Читать кнопки мыши с платы Makcu",
+                hint_makcu_enable_keys: "Включайте, если физическая мышь подключена напрямую в Makcu. Если мышь в ПК — оставьте выкл.",
+                makcu_connected: "● Подключено",
+                makcu_disconnected: "○ Отключено",
                 card_offset: "Точка прицеливания",
                 field_head_offset: "Смещение головы (Head Y)",
                 card_speed: "Скорость и ассист",
@@ -944,8 +992,17 @@
                 field_sens: "Sensitivity",
                 field_fov_x: "FOV X",
                 field_fov_y: "FOV Y",
+                field_yaw: "Game Yaw (X)",
+                field_pitch: "Game Pitch (Y)",
+                hint_yaw_pitch: "Game-specific turn calibration (e.g., 0.044 for Deadlock/Source or custom value for another game).",
                 field_input_method: "Mouse Input Method",
                 hint_input_method: "Win32 works universally. G HUB and Razer route movement through mouse drivers.",
+                makcu_panel_title: "Makcu Settings",
+                field_makcu_port: "Makcu COM Port",
+                opt_makcu_enable_keys: "Read Mouse Buttons from Makcu",
+                hint_makcu_enable_keys: "Enable when physical mouse is plugged into Makcu directly. Keep off if plugged into PC.",
+                makcu_connected: "● Connected",
+                makcu_disconnected: "○ Disconnected",
                 card_offset: "Target Offset",
                 field_head_offset: "Head Y Offset",
                 card_speed: "Speed Assist",
@@ -998,6 +1055,7 @@
         };
 
         let currentLang = 'ru';
+        let lastMakcuConnected = false;
 
         function setLanguage(lang) {
             currentLang = lang;
@@ -1035,6 +1093,8 @@
 
             const headOffsetEl = document.getElementById('input_aim_head_y_offset');
             if (headOffsetEl) updateHeadOffset(headOffsetEl.value);
+
+            updateMakcuStatusBadge(lastMakcuConnected);
 
             const outDirInput = document.getElementById('input_data_collect_output_dir');
             if (outDirInput) outDirInput.placeholder = t.ph_out_dir;
@@ -1284,11 +1344,74 @@
             }, 3000);
         }
 
+        function toggleMakcuPanel() {
+            const sel = document.getElementById('select_app_input_method');
+            const panel = document.getElementById('makcu_settings_panel');
+            if (sel && panel) {
+                panel.style.display = (sel.value === 'MAKCU') ? 'block' : 'none';
+            }
+        }
+
+        function updateMakcuStatusBadge(isConnected) {
+            lastMakcuConnected = isConnected;
+            const badge = document.getElementById('makcu_status_badge');
+            if (!badge) return;
+            const t = TRANSLATIONS[currentLang] || TRANSLATIONS.ru;
+            if (isConnected) {
+                badge.textContent = t.makcu_connected || '● Подключено';
+                badge.style.background = 'rgba(34, 197, 94, 0.16)';
+                badge.style.color = '#4ade80';
+            } else {
+                badge.textContent = t.makcu_disconnected || '○ Отключено';
+                badge.style.background = 'rgba(244, 63, 94, 0.14)';
+                badge.style.color = '#f43f5e';
+            }
+        }
+
+        function populateMakcuPorts(comPorts, makcuPorts, configuredPort) {
+            const sel = document.getElementById('select_app_makcu_port');
+            if (!sel) return;
+            const makcuSet = new Set(makcuPorts || []);
+            const seen = new Set();
+            const options = [];
+
+            (comPorts || []).forEach(p => {
+                if (!seen.has(p)) {
+                    seen.add(p);
+                    options.push({ val: p, label: makcuSet.has(p) ? `${p} (Makcu / CH343)` : p });
+                }
+            });
+
+            if (configuredPort && !seen.has(configuredPort)) {
+                seen.add(configuredPort);
+                options.push({ val: configuredPort, label: configuredPort });
+            }
+
+            for (let i = 1; i <= 20; i++) {
+                const p = 'COM' + i;
+                if (!seen.has(p)) {
+                    seen.add(p);
+                    options.push({ val: p, label: p });
+                }
+            }
+
+            sel.innerHTML = '';
+            options.forEach(item => {
+                const opt = document.createElement('option');
+                opt.value = item.val;
+                opt.textContent = item.label;
+                sel.appendChild(opt);
+            });
+        }
+
         async function loadConfig() {
             try {
                 const res = await fetch('/api/config');
                 const data = await res.json();
                 const p = data.params || {};
+
+                populateMakcuPorts(data.com_ports || [], data.makcu_ports || [], p.app_makcu_port || '');
+                updateMakcuStatusBadge(Boolean(data.makcu_connected));
 
                 document.querySelectorAll('[data-cfg]').forEach(el => {
                     const cfgKey = el.getAttribute('data-cfg');
@@ -1301,6 +1424,8 @@
                         }
                     }
                 });
+
+                toggleMakcuPanel();
 
                 // Dual slider syncs
                 for (const [key, val] of Object.entries(p)) {
@@ -1341,8 +1466,8 @@
                     payload[key] = el.value;
                 }
             });
-            payload['aim_yaw'] = '0.044';
-            payload['aim_pitch'] = '0.044';
+            if (!payload['aim_yaw'] || parseFloat(payload['aim_yaw']) <= 0) payload['aim_yaw'] = '0.044';
+            if (!payload['aim_pitch'] || parseFloat(payload['aim_pitch']) <= 0) payload['aim_pitch'] = '0.044';
 
             try {
                 const res = await fetch('/api/save', {
@@ -1352,6 +1477,7 @@
                 });
                 const data = await res.json();
                 showToast(currentLang === 'ru' ? 'Настройки сохранены и применены в игре!' : 'Settings saved and applied in game!');
+                setTimeout(loadConfig, 450);
             } catch(e) {
                 showToast(currentLang === 'ru' ? 'Ошибка сохранения!' : 'Save error!', true);
             }

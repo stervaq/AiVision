@@ -13,6 +13,7 @@
 #include "web_server.h"
 #include "embedded_html.h"
 #include "../auth/license_auth.h"
+#include "../modules/makcu/include/serialport.h"
 #include "sunone_aimbot_2.h"
 #include "capture/capture.h"
 #include "overlay/node_editor.h"
@@ -161,28 +162,54 @@ static json LoadConfigJson() {
         }
     }
 
-    // Read input_method from config.ini
+    // Read input_method and Makcu settings from config.ini
     std::string inputMethod = "WIN32";
+    std::string makcuPort = "COM0";
+    bool makcuEnableKeys = false;
     try {
         auto iniPath = ResolvePath(CONFIG_INI_FILE);
         std::ifstream iniFile(iniPath);
         if (iniFile) {
             std::string l;
             std::regex imRegex(R"(^\s*input_method\s*=\s*([A-Za-z0-9_]+))");
+            std::regex mpRegex(R"(^\s*makcu_port\s*=\s*([A-Za-z0-9_]+))");
+            std::regex mekRegex(R"(^\s*makcu_enable_keys\s*=\s*([A-Za-z0-9_]+))");
             while (std::getline(iniFile, l)) {
                 std::smatch match;
                 if (std::regex_search(l, match, imRegex)) {
                     inputMethod = match[1].str();
-                    break;
+                } else if (std::regex_search(l, match, mpRegex)) {
+                    makcuPort = match[1].str();
+                } else if (std::regex_search(l, match, mekRegex)) {
+                    std::string v = match[1].str();
+                    makcuEnableKeys = (v == "true" || v == "1" || v == "TRUE");
                 }
             }
         }
     } catch (...) {}
     params["app_input_method"] = inputMethod;
+    params["app_makcu_port"] = makcuPort;
+    params["app_makcu_enable_keys"] = makcuEnableKeys ? "1" : "0";
+
+    bool makcuConnected = false;
+    {
+        std::lock_guard<std::mutex> deviceLock(inputDevicesMutex);
+        makcuConnected = (makcuSerial && makcuSerial->isOpen());
+    }
+
+    std::vector<std::string> comPorts;
+    std::vector<std::string> makcuPorts;
+    try {
+        comPorts = makcu::SerialPort::getAvailablePorts();
+        makcuPorts = makcu::SerialPort::findMakcuPorts();
+    } catch (...) {}
 
     json root;
     root["params"] = params;
     root["profiles"] = GetProfilesList();
+    root["com_ports"] = comPorts;
+    root["makcu_ports"] = makcuPorts;
+    root["makcu_connected"] = makcuConnected;
     return root;
 }
 
@@ -334,11 +361,43 @@ static bool SaveConfigJson(const json& payload) {
 
             if (payload.contains("app_input_method") && payload["app_input_method"].is_string()) {
                 std::string mVal = payload["app_input_method"].get<std::string>();
-                iniContent = std::regex_replace(
-                    iniContent,
-                    std::regex(R"(input_method\s*=.*)"),
-                    "input_method = " + mVal
-                );
+                mVal = std::regex_replace(mVal, std::regex(R"([^A-Za-z0-9_])"), "");
+                if (!mVal.empty()) {
+                    iniContent = std::regex_replace(
+                        iniContent,
+                        std::regex(R"(input_method\s*=.*)"),
+                        "input_method = " + mVal
+                    );
+                }
+            }
+
+            if (payload.contains("app_makcu_port") && payload["app_makcu_port"].is_string()) {
+                std::string mpVal = payload["app_makcu_port"].get<std::string>();
+                mpVal = std::regex_replace(mpVal, std::regex(R"([^A-Za-z0-9_])"), "");
+                if (!mpVal.empty()) {
+                    if (std::regex_search(iniContent, std::regex(R"(makcu_port\s*=.*)"))) {
+                        iniContent = std::regex_replace(
+                            iniContent,
+                            std::regex(R"(makcu_port\s*=.*)"),
+                            "makcu_port = " + mpVal
+                        );
+                    } else {
+                        iniContent += "\nmakcu_port = " + mpVal + "\n";
+                    }
+                }
+            }
+
+            if (payload.contains("app_makcu_enable_keys")) {
+                std::string ekVal = (payload["app_makcu_enable_keys"] == "1" || payload["app_makcu_enable_keys"] == 1 || payload["app_makcu_enable_keys"] == true) ? "true" : "false";
+                if (std::regex_search(iniContent, std::regex(R"(makcu_enable_keys\s*=.*)"))) {
+                    iniContent = std::regex_replace(
+                        iniContent,
+                        std::regex(R"(makcu_enable_keys\s*=.*)"),
+                        "makcu_enable_keys = " + ekVal
+                    );
+                } else {
+                    iniContent += "\nmakcu_enable_keys = " + ekVal + "\n";
+                }
             }
 
             std::ofstream iniOut(iniPath);
