@@ -529,28 +529,64 @@ namespace makcu {
 
         m_impl->status = ConnectionStatus::CONNECTING;
 
-        // Open at initial baud rate
-        if (!m_impl->serialPort->open(targetPort, INITIAL_BAUD_RATE)) {
-            m_impl->status = ConnectionStatus::CONNECTION_ERROR;
-            return false;
+        auto tryValidateVersion = [&](std::chrono::milliseconds timeoutMs) -> bool {
+            try {
+                auto future = m_impl->serialPort->sendTrackedCommand("km.version()", true, timeoutMs);
+                if (future.wait_for(timeoutMs + std::chrono::milliseconds(50)) == std::future_status::timeout) {
+                    return false;
+                }
+                const std::string response = future.get();
+                return response.find("MAKCU") != std::string::npos || !response.empty();
+            } catch (...) {
+                return false;
+            }
+        };
+
+        // Try 4,000,000 baud first in case the board is already in high-speed mode
+        // from a prior run or backend switch without replugging USB.
+        bool connectedAtHighSpeed = false;
+        if (m_impl->serialPort->open(targetPort, HIGH_SPEED_BAUD_RATE)) {
+            if (m_impl->serialPort->isOpen() && m_impl->serialPort->isActuallyConnected()) {
+                m_impl->serialPort->sendCommand("");
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+                if (tryValidateVersion(std::chrono::milliseconds(120))) {
+                    connectedAtHighSpeed = true;
+                }
+            }
+            if (!connectedAtHighSpeed) {
+                m_impl->serialPort->close();
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
         }
 
-        // Switch to high-speed mode
-        if (!Impl::performBaudRateChange(m_impl->serialPort.get(), HIGH_SPEED_BAUD_RATE)) {
-            m_impl->serialPort->close();
-            m_impl->status = ConnectionStatus::CONNECTION_ERROR;
-            m_impl->atomicStatus.store(ConnectionStatus::CONNECTION_ERROR, std::memory_order_release);
-            m_impl->deviceInfo.isConnected = false;
-            return false;
-        }
+        if (!connectedAtHighSpeed) {
+            // Open at initial baud rate
+            if (!m_impl->serialPort->open(targetPort, INITIAL_BAUD_RATE)) {
+                m_impl->status = ConnectionStatus::CONNECTION_ERROR;
+                m_impl->atomicStatus.store(ConnectionStatus::CONNECTION_ERROR, std::memory_order_release);
+                return false;
+            }
 
-        // Validate connection after baud rate switch
-        if (!m_impl->serialPort->isOpen() || !m_impl->serialPort->isActuallyConnected()) {
-            m_impl->serialPort->close();
-            m_impl->status = ConnectionStatus::CONNECTION_ERROR;
-            m_impl->atomicStatus.store(ConnectionStatus::CONNECTION_ERROR, std::memory_order_release);
-            m_impl->deviceInfo.isConnected = false;
-            return false;
+            m_impl->serialPort->sendCommand("");
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+
+            // Switch to high-speed mode
+            if (!Impl::performBaudRateChange(m_impl->serialPort.get(), HIGH_SPEED_BAUD_RATE)) {
+                m_impl->serialPort->close();
+                m_impl->status = ConnectionStatus::CONNECTION_ERROR;
+                m_impl->atomicStatus.store(ConnectionStatus::CONNECTION_ERROR, std::memory_order_release);
+                m_impl->deviceInfo.isConnected = false;
+                return false;
+            }
+
+            // Validate connection after baud rate switch
+            if (!m_impl->serialPort->isOpen() || !m_impl->serialPort->isActuallyConnected()) {
+                m_impl->serialPort->close();
+                m_impl->status = ConnectionStatus::CONNECTION_ERROR;
+                m_impl->atomicStatus.store(ConnectionStatus::CONNECTION_ERROR, std::memory_order_release);
+                m_impl->deviceInfo.isConnected = false;
+                return false;
+            }
         }
 
         // Initialize device
@@ -563,25 +599,7 @@ namespace makcu {
         }
 
         // Final validation that device is responsive
-        try {
-            // Test device responsiveness with a simple command
-            auto future = m_impl->serialPort->sendTrackedCommand("km.version()", true, 
-                std::chrono::milliseconds(100));
-            
-            // Wait for response with timeout
-            if (future.wait_for(std::chrono::milliseconds(150)) == std::future_status::timeout) {
-                m_impl->serialPort->close();
-                m_impl->status = ConnectionStatus::CONNECTION_ERROR;
-                m_impl->atomicStatus.store(ConnectionStatus::CONNECTION_ERROR, std::memory_order_release);
-                m_impl->deviceInfo.isConnected = false;
-                return false;
-            }
-            
-            // Get the result to ensure no exception
-            future.get();
-        }
-        catch (...) {
-            // Device not responding properly
+        if (!tryValidateVersion(std::chrono::milliseconds(150))) {
             m_impl->serialPort->close();
             m_impl->status = ConnectionStatus::CONNECTION_ERROR;
             m_impl->atomicStatus.store(ConnectionStatus::CONNECTION_ERROR, std::memory_order_release);

@@ -19,10 +19,9 @@ MakcuConnection::MakcuConnection(const std::string& port, unsigned int baud_rate
             onButtonCallback(button, pressed);
         });
 
-        device_.enableButtonMonitoring(true);
-
         if (device_.connect(port))
         {
+            device_.enableButtonMonitoring(true);
             device_.enableHighPerformanceMode(true);
 
             constexpr unsigned int sdkHighSpeedBaud = 4000000;
