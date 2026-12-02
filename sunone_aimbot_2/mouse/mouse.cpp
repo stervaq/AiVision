@@ -85,7 +85,8 @@ void MouseThread::stop()
     setMouseInput(nullptr);
 }
 
-void MouseThread::queueMove(int dx, int dy, double pixelScaleX, double pixelScaleY)
+void MouseThread::queueMove(int dx, int dy, double pixelScaleX, double pixelScaleY,
+    std::chrono::steady_clock::time_point executeAt)
 {
     if (dx == 0 && dy == 0)
     {
@@ -96,7 +97,7 @@ void MouseThread::queueMove(int dx, int dy, double pixelScaleX, double pixelScal
     if (workerStop)
         return;
     if (moveQueue.size() >= queueLimit) moveQueue.pop();
-    moveQueue.push({ dx, dy, detectionGeneration, queueGeneration, pixelScaleX, pixelScaleY });
+    moveQueue.push({ dx, dy, detectionGeneration, queueGeneration, pixelScaleX, pixelScaleY, executeAt });
     queueCv.notify_one();
 }
 
@@ -113,6 +114,15 @@ void MouseThread::moveWorkerLoop()
 
             Move m = moveQueue.front();
             moveQueue.pop();
+            if (m.executeAt != std::chrono::steady_clock::time_point{} &&
+                m.executeAt > std::chrono::steady_clock::now())
+            {
+                queueCv.wait_until(ul, m.executeAt, [&] {
+                    return workerStop || m.queueGeneration != queueGeneration;
+                });
+                if (workerStop || m.queueGeneration != queueGeneration)
+                    continue;
+            }
             ul.unlock();
 
             std::lock_guard<std::mutex> dispatchLock(dispatchMutex);
@@ -388,13 +398,35 @@ std::pair<double, double> MouseThread::getMotionCompensationSince(
     return { x, y };
 }
 
+std::pair<double, double> MouseThread::getMotionCompensationBetween(
+    std::chrono::steady_clock::time_point fromExclusive,
+    std::chrono::steady_clock::time_point toInclusive) const
+{
+    if (fromExclusive.time_since_epoch().count() == 0 || toInclusive <= fromExclusive)
+        return { 0.0, 0.0 };
+
+    double x = 0.0;
+    double y = 0.0;
+    std::lock_guard<std::mutex> lock(motionCompensationMutex);
+    for (const auto& sample : motionCompensationTrail)
+    {
+        if (sample.t > fromExclusive && sample.t <= toInclusive)
+        {
+            x += sample.x;
+            y += sample.y;
+        }
+    }
+
+    return { x, y };
+}
+
 std::pair<double, double> MouseThread::graphPredict(int nodeKey, double pointX, double pointY,
     std::chrono::steady_clock::time_point observationTime, const NodeGraph::Node& node,
-    double lookahead, bool reset)
+    double lookahead, bool reset, int trackId)
 {
     const auto invalid = std::make_pair(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN());
     if (!std::isfinite(pointX) || !std::isfinite(pointY) || !std::isfinite(lookahead)) return invalid;
-    const auto motion=graphEstimateMotion(nodeKey,{pointX,pointY},observationTime,node,reset);
+    const auto motion=graphEstimateMotion(nodeKey,{pointX,pointY},observationTime,node,reset,trackId);
     if(observationTime.time_since_epoch().count()==0)observationTime=std::chrono::steady_clock::now();
     const double delay=std::clamp(std::chrono::duration<double>(std::chrono::steady_clock::now()-observationTime).count(),0.0,0.35);
     if(NodeGraph::parameter(node,"kalman_compensate_detection_delay")!=0)lookahead+=delay;
@@ -404,7 +436,7 @@ std::pair<double, double> MouseThread::graphPredict(int nodeKey, double pointX, 
     return {result.x,result.y};
 }
 NodeGraph::MotionData MouseThread::graphEstimateMotion(int nodeKey,NodeGraph::Point point,
-    std::chrono::steady_clock::time_point observationTime,const NodeGraph::Node& node,bool reset)
+    std::chrono::steady_clock::time_point observationTime,const NodeGraph::Node& node,bool reset,int trackId)
 {
     NodeGraph::MotionData invalid;invalid.damping=std::numeric_limits<double>::quiet_NaN();
     if(!std::isfinite(point.x)||!std::isfinite(point.y))return invalid;
@@ -429,10 +461,26 @@ NodeGraph::MotionData MouseThread::graphEstimateMotion(int nodeKey,NodeGraph::Po
     settings.max_velocity = NodeGraph::parameter(node,"kalman_max_velocity");
     settings.warmup_frames = static_cast<int>(NodeGraph::parameter(node,"kalman_warmup_frames"));
     state.kalman.setSettings(settings);
-    if (reset || gap<0 || gap>timeout) state.kalman.reset();
+    const bool targetSwitched = (trackId >= 0 && state.lastTrackId >= 0 && trackId != state.lastTrackId);
+    if (reset || targetSwitched || gap < 0 || gap > timeout)
+    {
+        state.kalman.reset();
+    }
+    else if (state.kalman.initialized() && state.wallTime.time_since_epoch().count() != 0)
+    {
+        const auto camDelta = getMotionCompensationBetween(state.wallTime, now);
+        if (camDelta.first != 0.0 || camDelta.second != 0.0)
+            state.kalman.shiftPosition(-camDelta.first, -camDelta.second);
+
+        const auto prevPos = state.kalman.position();
+        const double jumpDist = std::hypot(point.x - prevPos.first, point.y - prevPos.second);
+        const double maxJumpPx = std::max(55.0, screen_width * 0.18);
+        if (jumpDist > maxJumpPx)
+            state.kalman.reset();
+    }
     const double dt = gap>0 ? std::clamp(gap,1.0/500.0,0.25) : currentFrameIntervalSec();
     const auto telemetry=state.kalman.update(point.x,point.y,dt,0);
-    state.time=observationTime;state.lookaheadSec=0;
+    state.time=observationTime;state.wallTime=now;state.lastTrackId=trackId;state.lookaheadSec=0;
     return {{telemetry.estimate_x,telemetry.estimate_y},{telemetry.velocity_x,telemetry.velocity_y},
         state.kalman.settings().velocity_damping,telemetry.prediction_ready,telemetry.warmup_remaining==0};
 }
@@ -594,6 +642,61 @@ void MouseThread::dispatchGraphMovement(const NodeGraph::Movement& movement)
         queueMove(step.dx, step.dy, movement.pixelScaleX, movement.pixelScaleY);
 }
 
+void MouseThread::dispatchSmoothAimMovement(const NodeGraph::Movement& movement, double& carryX, double& carryY)
+{
+    if (!std::isfinite(movement.pixelScaleX) || !std::isfinite(movement.pixelScaleY))
+        return;
+
+    if (!movement.hasPreciseCounts || movement.steps.size() > 1)
+    {
+        carryX = 0.0;
+        carryY = 0.0;
+        dispatchGraphMovement(movement);
+        return;
+    }
+
+    if (!std::isfinite(movement.preciseCounts.x) || !std::isfinite(movement.preciseCounts.y))
+        return;
+
+    if (movement.preciseCounts.x == 0.0 && movement.preciseCounts.y == 0.0)
+    {
+        carryX = 0.0;
+        carryY = 0.0;
+        return;
+    }
+
+    // Carry fractional device counts across frames and spread larger single-frame
+    // deltas over a few milliseconds to avoid quantized jumps on high-refresh displays.
+    carryX += std::clamp(movement.preciseCounts.x, -32767.0, 32767.0);
+    carryY += std::clamp(movement.preciseCounts.y, -32767.0, 32767.0);
+    const int wholeX = static_cast<int>(carryX);
+    const int wholeY = static_cast<int>(carryY);
+    carryX -= wholeX;
+    carryY -= wholeY;
+
+    if (wholeX == 0 && wholeY == 0)
+        return;
+
+    const int magnitude = std::max(std::abs(wholeX), std::abs(wholeY));
+    const int stepCount = magnitude <= 3 ? 1 : (magnitude <= 10 ? 2 : (magnitude <= 24 ? 3 : 4));
+    const auto interval = stepCount <= 3 ? std::chrono::microseconds(3000) : std::chrono::microseconds(2500);
+    const auto startAt = std::chrono::steady_clock::now();
+
+    int prevX = 0;
+    int prevY = 0;
+    for (int i = 1; i <= stepCount; ++i)
+    {
+        const int cumX = static_cast<int>(std::lround(static_cast<double>(wholeX) * i / stepCount));
+        const int cumY = static_cast<int>(std::lround(static_cast<double>(wholeY) * i / stepCount));
+        const int dx = std::clamp(cumX - prevX, -32767, 32767);
+        const int dy = std::clamp(cumY - prevY, -32767, 32767);
+        prevX = cumX;
+        prevY = cumY;
+        const auto at = (i == 1) ? std::chrono::steady_clock::time_point{} : (startAt + interval * (i - 1));
+        queueMove(dx, dy, movement.pixelScaleX, movement.pixelScaleY, at);
+    }
+}
+
 void MouseThread::clearQueuedMoves()
 {
     std::lock_guard<std::mutex> dispatchLock(dispatchMutex);
@@ -602,6 +705,7 @@ void MouseThread::clearQueuedMoves()
     while (!moveQueue.empty())
         moveQueue.pop();
     resetWindScalars();
+    queueCv.notify_all();
 }
 
 void MouseThread::pressMouse()

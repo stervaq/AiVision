@@ -80,7 +80,8 @@ public:
         bool keepCurrentLock,
         const TargetSelectionSettings& settings,
         const std::vector<float>& confidences = {},
-        std::chrono::steady_clock::time_point observationTime = {}
+        std::chrono::steady_clock::time_point observationTime = {},
+        cv::Point2f cameraDeltaPx = {}
     );
     bool getLockedTarget(LockedTargetInfo& out) const;
     int getLockedTrackId() const { return lockedTrackId_; }

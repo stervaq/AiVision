@@ -1079,6 +1079,87 @@ void physicalKeyNodesRejectInjectedMouseButtons()
 
 }
 
+void cameraCompensatedTrackerAndKalman()
+{
+    using namespace std::chrono_literals;
+    resetFixture();
+    captureFps = 60;
+
+    // 1. Camera-compensated MultiTargetTracker keeps lock on a small head box across a 60px flick.
+    MultiTargetTracker tracker;
+    TargetSelectionSettings settings;
+    settings.classPlayer = -1;
+    settings.classHead = 1;
+    settings.mergeHeadBody = false;
+    settings.maxMissedFrames = 6;
+    settings.minHitsToLock = 2;
+
+    const auto t0 = Clock::now();
+    const cv::Rect head1(200, 140, 14, 16);
+    const cv::Rect head2(95, 140, 14, 16);
+    tracker.update({head1, head2}, {1, 1}, 320, 320, false, true, settings, {0.85f, 0.85f}, t0);
+    tracker.update({head1, head2}, {1, 1}, 320, 320, false, true, settings, {0.85f, 0.85f}, t0 + 16ms);
+    LockedTargetInfo locked;
+    require(tracker.getLockedTarget(locked), "Tracker should lock target after confirmed hits");
+    const int originalId = locked.trackId;
+    require(std::abs(locked.target.x - head1.x) <= 1, "Closer head1 should be locked initially");
+
+    // Simulate camera flicking +60px right while head1 moved +4px right in world (screen x = 200 - 60 + 4 = 144).
+    const cv::Rect head1AfterFlick(144, 140, 14, 16);
+    const cv::Rect head2AfterFlick(35, 140, 14, 16);
+    tracker.update({head1AfterFlick, head2AfterFlick}, {1, 1}, 320, 320, false, true, settings,
+        {0.85f, 0.85f}, t0 + 32ms, cv::Point2f(60.0f, 0.0f));
+    require(tracker.getLockedTarget(locked) && locked.trackId == originalId && locked.observedThisFrame,
+        "Camera-compensated tracker must keep the locked trackId across fast flicks");
+    require(std::abs(locked.target.x - head1AfterFlick.x) <= 1,
+        "Locked track must follow head1 after flick");
+
+    // 2. Camera-compensated Kalman estimates positive world velocity while chasing, and resets on track switch.
+    auto state = std::make_shared<FakeState>();
+    FakeInput input(state);
+    auto mouse = makeMouse(&input);
+
+    NodeGraph::Node kalmanNode = NodeGraph::defaultNode(NodeGraph::NodeKind::MotionEstimate, 18);
+    kalmanNode.parameters["kalman_enabled"] = 1;
+    kalmanNode.parameters["kalman_measurement_noise"] = 10;
+    kalmanNode.parameters["kalman_process_noise_position"] = 32;
+    kalmanNode.parameters["kalman_process_noise_velocity"] = 1600;
+    kalmanNode.parameters["kalman_velocity_damping"] = 0.20;
+    kalmanNode.parameters["kalman_warmup_frames"] = 0;
+
+    NodeGraph::Node mouseNode = NodeGraph::defaultNode(NodeGraph::NodeKind::MouseProfile, 38);
+    mouseNode.parameters["sens"] = 1.0;
+    mouseNode.parameters["yaw"] = 0.022;
+    mouseNode.parameters["pitch"] = 0.022;
+    mouseNode.parameters["fov_x"] = 25;
+    mouseNode.parameters["fov_y"] = 25;
+
+    auto tObs = Clock::now();
+    // Feed steady target running right at +4px per 16ms while camera chases +10px right per frame.
+    // Uncompensated screen position goes 200 -> 194 -> 188 -> 182 (looks LEFT!),
+    // but camera-compensated world velocity must be POSITIVE (RIGHT!).
+    double screenX = 200.0;
+    NodeGraph::MotionData motion;
+    for (int i = 0; i < 6; ++i)
+    {
+        motion = mouse->graphEstimateMotion(18, {screenX, 160.0}, tObs, kalmanNode, false, 101);
+        const auto mv = mouse->graphMouseDelta(170.0, 160.0, 1.0, {160.0, 160.0}, mouseNode);
+        mouse->dispatchGraphMovement(mv);
+        std::this_thread::sleep_for(20ms);
+        const double camShift = mv.steps.empty() ? 0.0 : mv.steps[0].dx * mv.pixelScaleX;
+        tObs += 16ms;
+        screenX = screenX + 4.0 - camShift;
+    }
+    require(motion.velocity.x > 50.0,
+        "Camera-compensated Kalman must estimate positive target velocity instead of trailing behind chase");
+
+    // Switching trackId to another target must immediately reset Kalman velocity to zero.
+    const auto switched = mouse->graphEstimateMotion(18, {80.0, 160.0}, tObs + 16ms, kalmanNode, false, 202);
+    require(std::abs(switched.velocity.x) < 1e-6 && std::abs(switched.velocity.y) < 1e-6,
+        "Switching locked trackId must reset Kalman velocity to prevent cross-screen overshoot");
+    mouse->stop();
+}
+
 int main()
 {
     const std::pair<const char*, std::function<void()>> tests[] = {
@@ -1115,6 +1196,7 @@ int main()
         ,{ "shoot prediction survives inactive aim", predictionInShootBranchSurvivesInactiveAim }
         ,{ "selection nodes use filtered streams", selectionNodesUseTheirOwnFilteredStreams }
         ,{ "tracker confirmation prevents phantom locks", trackDetectionsRequiresConfirmedHitsAndKeepsLock }
+        ,{ "camera-compensated tracker and kalman", cameraCompensatedTrackerAndKalman }
     };
     try
     {

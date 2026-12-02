@@ -62,6 +62,24 @@ public:
         warmupRemaining_ = settings_.warmup_frames;
     }
 
+    void shiftPosition(double dx, double dy)
+    {
+        if (!initialized_)
+            return;
+        if (std::isfinite(dx))
+        {
+            xAxis_.position += dx;
+            if (hasLastMeasurement_)
+                lastMeasurementX_ += dx;
+        }
+        if (std::isfinite(dy))
+        {
+            yAxis_.position += dy;
+            if (hasLastMeasurement_)
+                lastMeasurementY_ += dy;
+        }
+    }
+
     bool initialized() const
     {
         return initialized_;

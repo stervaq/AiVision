@@ -518,7 +518,7 @@
         </div>
 
         <!-- MAIN FORM -->
-        <form id="mainForm" onsubmit="event.preventDefault(); saveConfig();">
+        <form id="mainForm" novalidate onsubmit="event.preventDefault(); saveConfig();">
             
             
 
@@ -617,6 +617,18 @@
                     <div class="card">
                         <div class="card-title" data-i18n="card_offset">Точка прицеливания</div>
 
+                        <div class="field-group" style="margin-bottom: 16px;">
+                            <label class="field-label" data-i18n="field_target_team">Команда врагов (Цель)</label>
+                            <select id="select_aim_target_team" data-cfg="aim_target_team" style="width: 100%; padding: 8px 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.85rem; font-family: inherit; cursor: pointer; outline: none;">
+                                <option value="all" data-i18n="team_all">Все (DM / FFA — и CT, и T)</option>
+                                <option value="ct" data-i18n="team_ct">Только CT (вы играете за T)</option>
+                                <option value="t" data-i18n="team_t">Только T (вы играете за CT)</option>
+                            </select>
+                            <div style="font-size: 0.72rem; color: #a1a1aa; margin-top: 6px;" data-i18n="hint_target_team">
+                                Чтобы не наводиться на союзников, выберите команду соперника (для модели cs_v5_teams_s).
+                            </div>
+                        </div>
+
                         <div class="mannequin-container">
                             <svg id="mannequinSvg" width="220" height="150" viewBox="0 0 220 150">
                                 <path d="M 60 150 C 65 110, 85 95, 110 95 C 135 95, 155 110, 160 150 Z" fill="#18181b" stroke="#27272a" stroke-width="1.5"/>
@@ -638,8 +650,8 @@
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_head_offset">Смещение головы (Head Y)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_aim_head_y_offset" min="-0.10" max="0.40" step="0.01" oninput="updateHeadOffset(this.value)">
-                                <input type="number" id="input_aim_head_y_offset" data-cfg="aim_head_y_offset" step="0.01" oninput="updateHeadOffset(this.value)">
+                                <input type="range" id="range_aim_head_y_offset" min="0.0" max="0.80" step="0.01" oninput="updateHeadOffset(this.value)">
+                                <input type="number" id="input_aim_head_y_offset" data-cfg="aim_head_y_offset" step="any" oninput="updateHeadOffset(this.value)">
                             </div>
                         </div>
                     </div>
@@ -665,7 +677,7 @@
                             <label class="field-label" data-i18n="field_min_speed">Мин. скорость (доводка)</label>
                             <div class="slider-row">
                                 <input type="range" id="range_speed_min_speed" min="0.01" max="0.5" step="0.01" oninput="updateSpeedParam('speed_min_speed', this.value)">
-                                <input type="number" id="input_speed_min_speed" data-cfg="speed_min_speed" step="0.01" oninput="updateSpeedParam('speed_min_speed', this.value)">
+                                <input type="number" id="input_speed_min_speed" data-cfg="speed_min_speed" step="any" oninput="updateSpeedParam('speed_min_speed', this.value)">
                             </div>
                         </div>
 
@@ -673,39 +685,39 @@
                             <label class="field-label" data-i18n="field_max_speed">Макс. скорость (рывок)</label>
                             <div class="slider-row">
                                 <input type="range" id="range_speed_max_speed" min="0.05" max="1.5" step="0.01" oninput="updateSpeedParam('speed_max_speed', this.value)">
-                                <input type="number" id="input_speed_max_speed" data-cfg="speed_max_speed" step="0.01" oninput="updateSpeedParam('speed_max_speed', this.value)">
+                                <input type="number" id="input_speed_max_speed" data-cfg="speed_max_speed" step="any" oninput="updateSpeedParam('speed_max_speed', this.value)">
                             </div>
                         </div>
 
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_near_radius">Радиус торможения (Near)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_speed_near_radius" min="10" max="80" step="1" oninput="updateSpeedParam('speed_near_radius', this.value)">
-                                <input type="number" id="input_speed_near_radius" data-cfg="speed_near_radius" step="1" oninput="updateSpeedParam('speed_near_radius', this.value)">
+                                <input type="range" id="range_speed_near_radius" min="0" max="120" step="1" oninput="updateSpeedParam('speed_near_radius', this.value)">
+                                <input type="number" id="input_speed_near_radius" data-cfg="speed_near_radius" step="any" oninput="updateSpeedParam('speed_near_radius', this.value)">
                             </div>
                         </div>
 
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_snap_radius">Радиус захвата (Snap)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_speed_snap_radius" min="1" max="15" step="0.5" oninput="updateSpeedParam('speed_snap_radius', this.value)">
-                                <input type="number" id="input_speed_snap_radius" data-cfg="speed_snap_radius" step="0.5" oninput="updateSpeedParam('speed_snap_radius', this.value)">
+                                <input type="range" id="range_speed_snap_radius" min="0" max="15" step="0.05" oninput="updateSpeedParam('speed_snap_radius', this.value)">
+                                <input type="number" id="input_speed_snap_radius" data-cfg="speed_snap_radius" step="any" oninput="updateSpeedParam('speed_snap_radius', this.value)">
                             </div>
                         </div>
 
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_snap_boost">Множитель захвата (Boost)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_speed_snap_boost" min="0.5" max="3.0" step="0.1" oninput="updateSpeedParam('speed_snap_boost', this.value)">
-                                <input type="number" id="input_speed_snap_boost" data-cfg="speed_snap_boost" step="0.1" oninput="updateSpeedParam('speed_snap_boost', this.value)">
+                                <input type="range" id="range_speed_snap_boost" min="0" max="3.0" step="0.05" oninput="updateSpeedParam('speed_snap_boost', this.value)">
+                                <input type="number" id="input_speed_snap_boost" data-cfg="speed_snap_boost" step="any" oninput="updateSpeedParam('speed_snap_boost', this.value)">
                             </div>
                         </div>
 
                         <div class="field-group">
                             <label class="field-label" data-i18n="field_exponent">Плавность кривой (Exponent)</label>
                             <div class="slider-row">
-                                <input type="range" id="range_speed_exponent" min="1.0" max="4.0" step="0.1" oninput="updateSpeedParam('speed_exponent', this.value)">
-                                <input type="number" id="input_speed_exponent" data-cfg="speed_exponent" step="0.1" oninput="updateSpeedParam('speed_exponent', this.value)">
+                                <input type="range" id="range_speed_exponent" min="0.2" max="4.0" step="0.05" oninput="updateSpeedParam('speed_exponent', this.value)">
+                                <input type="number" id="input_speed_exponent" data-cfg="speed_exponent" step="any" oninput="updateSpeedParam('speed_exponent', this.value)">
                             </div>
                         </div>
                     </div>
@@ -819,7 +831,7 @@
                             <label class="field-label" data-i18n="field_conf">Порог уверенности ИИ</label>
                             <div class="slider-row">
                                 <input type="range" id="range_vision_confidence_threshold" min="0.01" max="0.8" step="0.01" oninput="syncDual('vision_confidence_threshold', this.value)">
-                                <input type="number" id="input_vision_confidence_threshold" data-cfg="vision_confidence_threshold" step="0.01" min="0.01" max="0.9" oninput="syncDual('vision_confidence_threshold', this.value)">
+                                <input type="number" id="input_vision_confidence_threshold" data-cfg="vision_confidence_threshold" step="any" min="0.01" max="0.95" oninput="syncDual('vision_confidence_threshold', this.value)">
                             </div>
                         </div>
 
@@ -929,6 +941,11 @@
                 makcu_connected: "● Подключено",
                 makcu_disconnected: "○ Отключено",
                 card_offset: "Точка прицеливания",
+                field_target_team: "Команда врагов (Цель)",
+                team_all: "Все (DM / FFA — и CT, и T)",
+                team_ct: "Только CT (вы играете за T)",
+                team_t: "Только T (вы играете за CT)",
+                hint_target_team: "Чтобы не наводиться на союзников, выберите команду соперника (для модели cs_v5_teams_s).",
                 field_head_offset: "Смещение головы (Head Y)",
                 card_speed: "Скорость и ассист",
                 leg_snap: "Snap: Захват цели",
@@ -1004,6 +1021,11 @@
                 makcu_connected: "● Connected",
                 makcu_disconnected: "○ Disconnected",
                 card_offset: "Target Offset",
+                field_target_team: "Enemy Team (Target)",
+                team_all: "All (DM / FFA — both CT & T)",
+                team_ct: "CT Only (you are T)",
+                team_t: "T Only (you are CT)",
+                hint_target_team: "Select enemy team so teammates are ignored (with cs_v5_teams_s model).",
                 field_head_offset: "Head Y Offset",
                 card_speed: "Speed Assist",
                 leg_snap: "Snap: Target Lock",

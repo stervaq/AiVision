@@ -93,6 +93,9 @@ static std::vector<std::string> GetProfilesList() {
 
 static json LoadConfigJson() {
     json params = json::object();
+    int filterClassA = 0;
+    int filterClassB = 1;
+    int filterClassBEnabled = 1;
     std::ifstream file(ResolvePath(CONFIG_FILE));
     if (file) {
         std::string line;
@@ -126,6 +129,12 @@ static json LoadConfigJson() {
                         params["aim_" + k] = v;
                     } else if (currentNode == 28 && (k == "head_y_offset" || k == "body_y_offset")) {
                         params["aim_" + k] = v;
+                    } else if (currentNode == 30) {
+                        try {
+                            if (k == "class_a") filterClassA = std::stoi(v);
+                            else if (k == "class_b") filterClassB = std::stoi(v);
+                            else if (k == "class_b_enabled") filterClassBEnabled = std::stoi(v);
+                        } catch (...) {}
                     } else if (currentNode == 9 && (k == "min_speed" || k == "max_speed" || k == "near_radius" || k == "snap_radius" || k == "snap_boost" || k == "exponent")) {
                         params["speed_" + k] = v;
                     } else if (currentNode == 11 && (k == "enabled" || k == "wind_G" || k == "wind_W" || k == "wind_M" || k == "wind_D")) {
@@ -161,6 +170,15 @@ static json LoadConfigJson() {
             }
         }
     }
+
+    if (filterClassBEnabled != 0) {
+        params["aim_target_team"] = "all";
+    } else if (filterClassA == 0) {
+        params["aim_target_team"] = "ct";
+    } else {
+        params["aim_target_team"] = "t";
+    }
+    (void)filterClassB;
 
     // Read input_method and Makcu settings from config.ini
     std::string inputMethod = "WIN32";
@@ -247,6 +265,32 @@ static bool SaveConfigJson(const json& payload) {
     std::regex textRegex(R"(^\s*TEXT\s+\"([^\"]+)\")");
 
     std::string savedCollectDir = "";
+    bool isTeamsHeadModel = false;
+    std::regex modelTextRegex(R"(^\s*TEXT\s+\"model_path\"\s+\"([^\"]*)\")");
+    for (const auto& l : lines) {
+        std::smatch mm;
+        if (std::regex_search(l, mm, modelTextRegex)) {
+            std::string mp = mm[1].str();
+            if (mp.find("teams") != std::string::npos || mp.find("cs_v5") != std::string::npos) {
+                isTeamsHeadModel = true;
+            }
+            break;
+        }
+    }
+
+    bool hasTeamTarget = payload.contains("aim_target_team");
+    std::string targetTeam = "all";
+    if (hasTeamTarget) {
+        targetTeam = payload["aim_target_team"].is_string()
+            ? payload["aim_target_team"].get<std::string>()
+            : payload["aim_target_team"].dump();
+    }
+    int teamClassA = 0, teamClassB = 1, teamClassBEnabled = 1;
+    if (targetTeam == "ct") {
+        teamClassA = 0; teamClassB = 1; teamClassBEnabled = 0;
+    } else if (targetTeam == "t") {
+        teamClassA = 1; teamClassB = 1; teamClassBEnabled = 0;
+    }
 
     for (size_t i = 0; i < lines.size(); ++i) {
         std::smatch match;
@@ -262,16 +306,36 @@ static bool SaveConfigJson(const json& payload) {
         if (std::regex_search(lines[i], match, paramRegex)) {
             std::string k = match[1].str();
             std::string mappedKey = "";
+            std::string directVal = "";
 
             if (currentPage == "Aim Graph") {
                 if (currentNode == 38 && (k == "sens" || k == "yaw" || k == "pitch" || k == "fov_x" || k == "fov_y")) {
                     mappedKey = "aim_" + k;
-                } else if (currentNode == 28 && (k == "head_y_offset" || k == "body_y_offset")) {
-                    mappedKey = "aim_" + k;
+                } else if (currentNode == 4 || currentNode == 8 || currentNode == 28) {
+                    if (k == "head_y_offset") {
+                        mappedKey = "aim_head_y_offset";
+                    } else if (k == "body_y_offset") {
+                        if (payload.contains("aim_body_y_offset")) {
+                            mappedKey = "aim_body_y_offset";
+                        } else if (isTeamsHeadModel && payload.contains("aim_head_y_offset")) {
+                            // Keep both class 0 (ct_head) and class 1 (t_head) aligned on 2-class head models.
+                            mappedKey = "aim_head_y_offset";
+                        }
+                    }
+                } else if (currentNode == 30 && hasTeamTarget) {
+                    if (k == "class_a") directVal = std::to_string(teamClassA);
+                    else if (k == "class_b") directVal = std::to_string(teamClassB);
+                    else if (k == "class_b_enabled") directVal = std::to_string(teamClassBEnabled);
                 } else if (currentNode == 9 && (k == "min_speed" || k == "max_speed" || k == "near_radius" || k == "snap_radius" || k == "snap_boost" || k == "exponent")) {
                     mappedKey = "speed_" + k;
                 } else if (currentNode == 11 && (k == "enabled" || k == "wind_G" || k == "wind_W" || k == "wind_M" || k == "wind_D")) {
                     mappedKey = "wind_" + k;
+                }
+            } else if (currentPage == "Auto Shoot") {
+                if (currentNode == 30 && hasTeamTarget) {
+                    if (k == "class_a") directVal = std::to_string(teamClassA);
+                    else if (k == "class_b") directVal = std::to_string(teamClassB);
+                    else if (k == "class_b_enabled") directVal = std::to_string(teamClassBEnabled);
                 }
             } else if (currentPage == "Vision") {
                 if (currentNode == 13 && k == "game_overlay_max_fps") {
@@ -295,7 +359,9 @@ static bool SaveConfigJson(const json& payload) {
                 }
             }
 
-            if (!mappedKey.empty() && payload.contains(mappedKey)) {
+            if (!directVal.empty()) {
+                lines[i] = "PARAM \"" + k + "\" " + directVal;
+            } else if (!mappedKey.empty() && payload.contains(mappedKey)) {
                 std::string val = payload[mappedKey].is_string() ? payload[mappedKey].get<std::string>() : payload[mappedKey].dump();
                 if (val.size() >= 2 && val.front() == '"' && val.back() == '"') {
                     val = val.substr(1, val.size() - 2);

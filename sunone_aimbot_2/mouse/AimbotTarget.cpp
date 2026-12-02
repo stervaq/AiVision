@@ -303,7 +303,8 @@ void MultiTargetTracker::update(
     bool keepCurrentLock,
     const TargetSelectionSettings& settings,
     const std::vector<float>& confidences,
-    std::chrono::steady_clock::time_point observationTime)
+    std::chrono::steady_clock::time_point observationTime,
+    cv::Point2f cameraDeltaPx)
 {
     maxMissedFrames_ = std::clamp(settings.maxMissedFrames,0,120);
     minHitsToLock_ = std::clamp(settings.minHitsToLock,1,60);
@@ -330,6 +331,18 @@ void MultiTargetTracker::update(
     const int classHead = settings.classHead;
     const double bodyOffset = settings.applyOffsets ? settings.bodyOffset : 0.5;
     const double headOffset = settings.applyOffsets ? settings.headOffset : 0.5;
+
+    if (std::isfinite(cameraDeltaPx.x) && std::isfinite(cameraDeltaPx.y) &&
+        (cameraDeltaPx.x != 0.0f || cameraDeltaPx.y != 0.0f))
+    {
+        for (auto& t : tracks_)
+        {
+            t.box.x -= cameraDeltaPx.x;
+            t.box.y -= cameraDeltaPx.y;
+            t.pivotX -= cameraDeltaPx.x;
+            t.pivotY -= cameraDeltaPx.y;
+        }
+    }
 
     for (auto& t : tracks_)
         t.observedThisFrame = false;
@@ -468,6 +481,7 @@ void MultiTargetTracker::update(
             if (!sameClass)
             {
                 const bool headBodyPair =
+                    (classPlayer >= 0 && classHead >= 0 && classPlayer != classHead) &&
                     ((t.classId == classPlayer && d.classId == classHead) ||
                      (t.classId == classHead && d.classId == classPlayer));
                 bool insideSameEntity = false;
@@ -489,7 +503,8 @@ void MultiTargetTracker::update(
                     return std::numeric_limits<double>::infinity();
 
                 classSwappedWithinTarget = true;
-                classPenalty = (insideSameEntity && d.classId == classHead) ? -0.75 : 0.18;
+                classPenalty = (d.classId == classHead) ? (insideSameEntity ? -0.75 : 0.18)
+                    : (relaxedForLocked && insideSameEntity ? -0.60 : 0.18);
             }
 
             const double dt = std::clamp(
@@ -513,21 +528,22 @@ void MultiTargetTracker::update(
             const double dDiag = std::hypot(static_cast<double>(d.box.width), static_cast<double>(d.box.height));
             const double diag = classSwappedWithinTarget ? std::max(tDiag, dDiag) : tDiag;
             const double speed = std::hypot(t.velocity.x, t.velocity.y);
-            const double baseGate = std::max(18.0, diag * 0.85 + 6.0);
+            const double baseGate = std::max(24.0, diag * 0.90 + 8.0);
             const double speedGate = speed * dt * (1.4 + std::min(3, t.missed) * 0.25);
-            const double missGate = std::min(3, t.missed) * std::max(3.0, diag * 0.06);
+            const double missGate = std::min(3, t.missed) * std::max(4.0, diag * 0.08);
             double maxDist = baseGate + speedGate + missGate;
             if (relaxedForLocked)
-                maxDist *= 1.20;
+                maxDist *= 1.28;
 
             if (dist > maxDist)
                 return std::numeric_limits<double>::infinity();
 
             const double overlap = iou(predBox, d.box);
+            const double overlapPenalty = (classSwappedWithinTarget && relaxedForLocked) ? 0.0 : (1.0 - overlap) * 0.30;
             const double missPenalty = t.missed * 0.025;
             const double hitBonus = std::min(6, t.hits) * 0.01;
-            const double lockedBonus = (t.id == lockedTrackId_) ? 0.10 : 0.0;
-            return (dist / maxDist) + (1.0 - overlap) * 0.30 + classPenalty + missPenalty - hitBonus - lockedBonus;
+            const double lockedBonus = (t.id == lockedTrackId_) ? 0.22 : 0.0;
+            return (dist / maxDist) + overlapPenalty + classPenalty + missPenalty - hitBonus - lockedBonus;
         };
 
     if (!tracks_.empty() && !dets.empty())

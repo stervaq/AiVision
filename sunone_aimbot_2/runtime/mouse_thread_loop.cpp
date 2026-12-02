@@ -68,6 +68,7 @@ struct SelectionState
     double velocityX = 0.0, velocityY = 0.0;
     int missedFrames = 0;
     std::chrono::steady_clock::time_point updatedAt{};
+    std::chrono::steady_clock::time_point lastObsTimestamp{};
 };
 }
 
@@ -101,9 +102,13 @@ void mouseThreadFunction(MouseThread& mouseThread)
     std::unordered_map<int, NodeGraph::Movement> windCache;
     bool inputWasCaptured = false;
     double recoilRemainder = 0.0;
+    double aimRemainderX = 0.0;
+    double aimRemainderY = 0.0;
 
     auto resetSelections = [&]() {
         recoilRemainder = 0.0;
+        aimRemainderX = 0.0;
+        aimRemainderY = 0.0;
         selectionStates.clear();
         predictionCache.clear();
         motionCache.clear();
@@ -199,6 +204,8 @@ void mouseThreadFunction(MouseThread& mouseThread)
         if (pausedNow)
         {
             recoilRemainder = 0.0;
+            aimRemainderX = 0.0;
+            aimRemainderY = 0.0;
             graphAimActive = false;
             NodeGraph::Context pausedContext;
             pausedContext.inputCaptured = inputCaptured;
@@ -225,6 +232,8 @@ void mouseThreadFunction(MouseThread& mouseThread)
         if(hasNewDetection)observationDelaySeconds=std::clamp(std::chrono::duration<double>(std::chrono::steady_clock::now()-detectionTimestamp).count(),0.0,0.35);
         context.observationDelaySeconds=observationDelaySeconds;
 
+        double observationDelaySecondsValue = observationDelaySeconds;
+        int activeTrackId = -1;
         context.selectTarget = [&](int nodeKey,const NodeGraph::DetectionStream& stream,bool lockTarget,const NodeGraph::Node& node) {
             NodeGraph::TargetData selected;
             if(!stream || stream->generation!=controlGeneration) return selected;
@@ -233,7 +242,8 @@ void mouseThreadFunction(MouseThread& mouseThread)
             TargetSelectionSettings settings;
             settings.classPlayer=static_cast<int>(NodeGraph::parameter(node,"class_player"));
             settings.classHead=static_cast<int>(NodeGraph::parameter(node,"class_head"));
-            settings.applyOffsets=NodeGraph::parameter(node,"legacy_offsets")!=0;
+            settings.applyOffsets=NodeGraph::parameter(node,"legacy_offsets")!=0||
+                (node.kind==NodeGraph::NodeKind::TrackDetections&&NodeGraph::parameter(node,"merge_head_body")!=0);
             settings.bodyOffset=NodeGraph::parameter(node,"body_y_offset");
             settings.headOffset=NodeGraph::parameter(node,"head_y_offset");
             settings.filterClasses=NodeGraph::parameter(node,"filter_classes")!=0;
@@ -261,8 +271,11 @@ void mouseThreadFunction(MouseThread& mouseThread)
                     std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(stream->timestampSeconds)));
                 if(mode==2)
                 {
+                    const auto camDelta = mouseThread.getMotionCompensationBetween(state.lastObsTimestamp, detectionTimestamp);
+                    state.lastObsTimestamp = detectionTimestamp;
                     state.tracker.update(boxes,classes,static_cast<int>(stream->width),static_cast<int>(stream->height),
-                        disableHeadshot,lockTarget,settings,confidences,observedAt);
+                        disableHeadshot,lockTarget,settings,confidences,observedAt,
+                        cv::Point2f(static_cast<float>(camDelta.first), static_cast<float>(camDelta.second)));
                     {
                         std::lock_guard<std::mutex> lock(g_trackerDebugMutex);
                         g_trackerDebugTracks=state.tracker.getDebugTracks();g_trackerLockedId=state.tracker.getLockedTrackId();
@@ -306,6 +319,8 @@ void mouseThreadFunction(MouseThread& mouseThread)
                 selected.missedFrames=state.missedFrames;
                 selected.ageSeconds=std::max(0.0,std::chrono::duration<double>(now-state.updatedAt).count());
                 selected.pointPrepared=settings.applyOffsets;
+                if (selected.valid && selected.trackId >= 0)
+                    activeTrackId = selected.trackId;
                 if(node.kind==NodeGraph::NodeKind::Target&&NodeGraph::parameter(node,"legacy_camera_compensation")!=0)
                 {
                     const auto delta=mouseThread.getMotionCompensationSince(detectionTimestamp);
@@ -325,7 +340,7 @@ void mouseThreadFunction(MouseThread& mouseThread)
             const auto cached=predictionCache.find(nodeKey);
             if(lastVersion>=0&&(cached==predictionCache.end()||cached->second.version!=lastVersion))
             {
-                auto predicted=mouseThread.graphPredict(nodeKey,point.x,point.y,detectionTimestamp,node,lookahead,reset);
+                auto predicted=mouseThread.graphPredict(nodeKey,point.x,point.y,detectionTimestamp,node,lookahead,reset,activeTrackId);
                 predictionCache[nodeKey]={point,{predicted.first,predicted.second},lastVersion};
                 if(NodeGraph::parameter(node,"draw_futurePositions")!=0)
                     mouseThread.storeFuturePositions(mouseThread.graphFuturePositions(nodeKey,static_cast<int>(NodeGraph::parameter(node,"prediction_futurePositions"))));
@@ -333,7 +348,7 @@ void mouseThreadFunction(MouseThread& mouseThread)
             else if(reset)
             {
                 predictionCache.erase(nodeKey);
-                mouseThread.graphPredict(nodeKey,point.x,point.y,detectionTimestamp,node,lookahead,true);
+                mouseThread.graphPredict(nodeKey,point.x,point.y,detectionTimestamp,node,lookahead,true,activeTrackId);
             }
             const auto found=predictionCache.find(nodeKey);
             return found==predictionCache.end()?point:NodeGraph::Point{
@@ -345,8 +360,8 @@ void mouseThreadFunction(MouseThread& mouseThread)
         };
         context.estimateMotion=[&](int key,NodeGraph::Point point,const NodeGraph::Node& node,bool reset){
             const auto cached=motionCache.find(key);
-            if(lastVersion>=0&&(cached==motionCache.end()||cached->second.version!=lastVersion))motionCache[key]={point,mouseThread.graphEstimateMotion(key,point,detectionTimestamp,node,reset),lastVersion};
-            else if(reset){motionCache.erase(key);mouseThread.graphEstimateMotion(key,point,detectionTimestamp,node,true);}
+            if(lastVersion>=0&&(cached==motionCache.end()||cached->second.version!=lastVersion))motionCache[key]={point,mouseThread.graphEstimateMotion(key,point,detectionTimestamp,node,reset,activeTrackId),lastVersion};
+            else if(reset){motionCache.erase(key);mouseThread.graphEstimateMotion(key,point,detectionTimestamp,node,true,activeTrackId);}
             const auto found=motionCache.find(key);
             if(found==motionCache.end())return NodeGraph::MotionData{point,{},NodeGraph::parameter(node,"kalman_velocity_damping"),false,false};
             auto motion=found->second.output;motion.position.x+=point.x-found->second.input.x;motion.position.y+=point.y-found->second.input.y;return motion;
@@ -382,6 +397,8 @@ void mouseThreadFunction(MouseThread& mouseThread)
         if(editorInputCaptured.load())
         {
             recoilRemainder = 0.0;
+            aimRemainderX = 0.0;
+            aimRemainderY = 0.0;
             graphAimActive=false;mouseThread.clearQueuedMoves();mouseThread.releaseMouse();continue;
         }
         // If publication raced the pre-evaluation revision snapshot, discard
@@ -398,9 +415,17 @@ void mouseThreadFunction(MouseThread& mouseThread)
         graphAimActive = actions.valid && actions.aim;
 
         if (actions.valid && actions.aim && hasNewDetection)
-            for(const auto& movement:actions.movements)mouseThread.dispatchGraphMovement(movement);
-        else if (!actions.valid || !actions.aim)
+        {
             mouseThread.clearQueuedMoves();
+            for (const auto& movement : actions.movements)
+                mouseThread.dispatchSmoothAimMovement(movement, aimRemainderX, aimRemainderY);
+        }
+        else if (!actions.valid || !actions.aim)
+        {
+            aimRemainderX = 0.0;
+            aimRemainderY = 0.0;
+            mouseThread.clearQueuedMoves();
+        }
 
         // Stateful nodes belong to every evaluated branch, including conditions
         // in Auto Shoot/Recoil. An inactive Aim output cannot clear their history.

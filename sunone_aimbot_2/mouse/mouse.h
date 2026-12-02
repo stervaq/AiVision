@@ -55,6 +55,7 @@ private:
         std::uint64_t queueGeneration;
         double pixelScaleX = 0.0;
         double pixelScaleY = 0.0;
+        std::chrono::steady_clock::time_point executeAt{};
     };
 
     std::queue<Move>              moveQueue;
@@ -72,13 +73,16 @@ private:
     struct PredictionNodeState
     {
         std::chrono::steady_clock::time_point time{};
+        std::chrono::steady_clock::time_point wallTime{};
         aim::AimKalman2D kalman;
         double lookaheadSec = 0.0;
+        int lastTrackId = -1;
     };
     std::unordered_map<int, PredictionNodeState> graphPredictionStates;
 
     void moveWorkerLoop();
-    void queueMove(int dx, int dy, double pixelScaleX = 0.0, double pixelScaleY = 0.0);
+    void queueMove(int dx, int dy, double pixelScaleX = 0.0, double pixelScaleY = 0.0,
+        std::chrono::steady_clock::time_point executeAt = {});
 
     bool   wind_mouse_enabled = true;
     double wind_G, wind_W, wind_M, wind_D;
@@ -163,12 +167,13 @@ public:
         const NodeGraph::Node& node);
     std::pair<double, double> graphPredict(int nodeKey, double pointX, double pointY,
         std::chrono::steady_clock::time_point observationTime, const NodeGraph::Node& node,
-        double lookahead, bool reset);
+        double lookahead, bool reset, int trackId = -1);
     NodeGraph::MotionData graphEstimateMotion(int nodeKey,NodeGraph::Point point,
-        std::chrono::steady_clock::time_point observationTime,const NodeGraph::Node& node,bool reset);
+        std::chrono::steady_clock::time_point observationTime,const NodeGraph::Node& node,bool reset, int trackId = -1);
     std::vector<std::pair<double,double>> graphFuturePositions(int nodeKey, int frames) const;
     void retainGraphStates(const std::vector<int>& predictionKeys, const std::vector<int>& windKeys);
     void dispatchGraphMovement(const NodeGraph::Movement& movement);
+    void dispatchSmoothAimMovement(const NodeGraph::Movement& movement, double& carryX, double& carryY);
     void dispatchGraphRecoil(int counts, double pixelsPerCount);
     void clearQueuedMoves();
     void pressMouse();
@@ -182,6 +187,9 @@ public:
     std::vector<std::pair<double, double>> getWindDebugTrail();
     std::pair<double, double> getMotionCompensationSince(
         std::chrono::steady_clock::time_point since) const;
+    std::pair<double, double> getMotionCompensationBetween(
+        std::chrono::steady_clock::time_point fromExclusive,
+        std::chrono::steady_clock::time_point toInclusive) const;
 
     void setMouseInput(IMouseInput* newMouseInput);
 
