@@ -72,7 +72,7 @@ packages
 /sunone_aimbot_2/imgui.ini
 /sunone_aimbot_2/models/*
 !/sunone_aimbot_2/models/embedded_model.bin
-/sunone_aimbot_2/depth_models/*.engine
+/sunone_aimbot_2/depth_models/*
 /sunone_aimbot_2/modules/SimpleIni.h
 /sunone_aimbot_2/modules/serial
 /sunone_aimbot_2/modules/licenseguard

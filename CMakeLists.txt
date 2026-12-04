@@ -348,9 +348,6 @@ endif()
 add_executable(ai ${AIMBOT_SOURCES})
 foreach(_mcp_configuration IN LISTS CMAKE_CONFIGURATION_TYPES)
     configure_file("${CMAKE_SOURCE_DIR}/tools/workflow_mcp.py" "${CMAKE_CURRENT_BINARY_DIR}/${_mcp_configuration}/workflow_mcp.py" COPYONLY)
-    configure_file("${CMAKE_SOURCE_DIR}/tools/web_ui/web_ui.py" "${CMAKE_CURRENT_BINARY_DIR}/${_mcp_configuration}/web_ui.py" COPYONLY)
-    configure_file("${CMAKE_SOURCE_DIR}/tools/web_ui/choose_folder.py" "${CMAKE_CURRENT_BINARY_DIR}/${_mcp_configuration}/choose_folder.py" COPYONLY)
-    configure_file("${CMAKE_SOURCE_DIR}/tools/web_ui/run_web_ui.bat" "${CMAKE_CURRENT_BINARY_DIR}/${_mcp_configuration}/run_web_ui.bat" COPYONLY)
     configure_file("${CMAKE_SOURCE_DIR}/sunone_aimbot_2/web_server/web_ui.html" "${CMAKE_CURRENT_BINARY_DIR}/${_mcp_configuration}/web_ui.html" COPYONLY)
 endforeach()
 
@@ -387,8 +384,6 @@ target_include_directories(ai PRIVATE
     "${SRC_DIR}/modules/makcu/include"
     "${SRC_DIR}/modules/serial/include"
     "${SRC_DIR}/modules/stb"
-    "${SRC_DIR}/modules/imgui-1.92.8"
-    "${SRC_DIR}/modules/imgui-1.92.8/backends"
 )
 
 target_compile_definitions(ai PRIVATE

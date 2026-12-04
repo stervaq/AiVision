@@ -15,7 +15,7 @@ Low-latency real-time Computer Vision, Depth Estimation, and AI-workflow engine 
   - Configurable node graph (`nodes/node_graph`, `vision_runtime`) for chaining capture, detection, depth, and output stages.
 - **Real-Time UI & Embedded Web Server**
   - Desktop `ImGui` overlay for live inspection and configuration.
-  - Built-in C++ `web_server` serving an embedded HTML/JS Web UI (`tools/web_ui`).
+  - Built-in C++ `web_server` serving an embedded HTML/JS Web UI (`sunone_aimbot_2/web_server`).
 - **MCP (Model Context Protocol) Integration**
   - Built-in MCP workflow host (`sunone_aimbot_2/mcp`) and Python MCP bridge (`tools/workflow_mcp.py`) allowing LLM agents to inspect application state and configure vision workflows over JSON-RPC.
 

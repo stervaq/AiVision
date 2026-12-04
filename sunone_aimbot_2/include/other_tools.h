@@ -15,16 +15,6 @@ struct CaptureWindowInfo
 
 namespace OtherTools
 {
-inline int MaxInt(int a, int b) noexcept
-{
-    return (a > b) ? a : b;
-}
-
-inline float MaxFloat(float a, float b) noexcept
-{
-    return (a > b) ? a : b;
-}
-
 std::string TrimAscii(std::string s);
 std::string ToLowerAscii(std::string s);
 bool ContainsCaseInsensitive(const std::string& haystack, const std::string& needle);
