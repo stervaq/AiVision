@@ -13,6 +13,9 @@
 
 #include "postProcess.h"
 #include "nodes/node_graph.h"
+#include "dml_shared_frame.h"
+
+class DmlGpuContext;
 
 class DirectMLDetector
 {
@@ -21,11 +24,15 @@ public:
     ~DirectMLDetector();
 
     std::vector<std::vector<Detection>> detectBatch(const std::vector<cv::Mat>& frames, const NodeGraph::Node& settings);
+    std::vector<Detection> detectGpuSurface(const DmlSharedSurface& surface, const NodeGraph::Node& settings, bool* usedZeroCopy = nullptr);
 
     void dmlInferenceThread();
     void processFrame(
         const cv::Mat& detection_frame,
         const cv::Mat& source_frame = cv::Mat(),
+        std::chrono::steady_clock::time_point frameTimestamp = {});
+    void processFrameGpu(
+        const DmlSharedSurface& surface,
         std::chrono::steady_clock::time_point frameTimestamp = {});
 
     bool isReady() const;
@@ -36,15 +43,25 @@ public:
     std::chrono::duration<double, std::milli> lastPostprocessTimeDML;
     std::chrono::duration<double, std::milli> lastNmsTimeDML;
 
+    std::atomic<uint64_t> zeroCopyFramesTotal{ 0 };
+    std::atomic<uint64_t> gpuUploadFramesTotal{ 0 };
+    std::atomic<uint64_t> cpuFallbackFramesTotal{ 0 };
+    std::atomic<uint64_t> zeroCopyErrorsTotal{ 0 };
+
     std::condition_variable inferenceCV;
     std::atomic<bool> shouldExit = false;
 
 private:
     Ort::Env env;
+    std::unique_ptr<DmlGpuContext> gpu_context;
     Ort::Session session{ nullptr };
     Ort::AllocatorWithDefaultOptions allocator;
     std::atomic<bool> model_ready = false;
     bool using_directml_provider = false;
+    bool using_gpu_io_binding = false;
+    bool logged_first_zero_copy = false;
+    bool logged_first_zero_copy_error = false;
+    ONNXTensorElementDataType model_input_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
 
     std::string input_name;
     std::string output_name;
@@ -68,6 +85,7 @@ private:
     cv::Mat preprocessFloatBuffer;
     cv::Mat preprocessGrayResizeBuffer;
     cv::Mat preprocessGrayFloatBuffer;
+    std::vector<std::vector<float>> outputFp32Scratch;
 
     std::mutex inferenceMutex;
     bool frameReady = false;
@@ -86,7 +104,16 @@ private:
         bool useDirectML,
         GraphOptimizationLevel graphOptimizationLevel);
     void preprocessFrameToTensor(const cv::Mat& frame, float* dst, int target_w, int target_h);
+    std::vector<std::vector<Detection>> decodeOutputs(
+        std::vector<Ort::Value>& output_tensors,
+        size_t batch_size,
+        int target_w,
+        int target_h,
+        const std::vector<std::pair<int, int>>& orig_sizes,
+        const NodeGraph::Node& settings,
+        std::chrono::duration<double, std::milli>& nmsTimeOut);
     Ort::MemoryInfo memory_info;
+    Ort::MemoryInfo cpu_output_memory_info;
 };
 
 #endif // DIRECTML_DETECTOR_H

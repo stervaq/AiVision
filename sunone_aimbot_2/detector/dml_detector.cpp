@@ -19,6 +19,7 @@
 #include <stdexcept>
 
 #include "dml_detector.h"
+#include "dml_gpu_context.h"
 #include "auth/embedded_model.h"
 #include "sunone_aimbot_2.h"
 #include "nodes/vision_runtime.h"
@@ -29,6 +30,62 @@
 
 namespace
 {
+float halfToFloat(uint16_t h) noexcept
+{
+    const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
+    uint32_t exp = (h >> 10) & 0x1Fu;
+    uint32_t mant = h & 0x03FFu;
+    uint32_t bits = 0;
+    if (exp == 0)
+    {
+        if (mant != 0)
+        {
+            exp = 127 - 15 + 1;
+            while ((mant & 0x0400u) == 0)
+            {
+                mant <<= 1;
+                --exp;
+            }
+            mant &= 0x03FFu;
+            bits = sign | (exp << 23) | (mant << 13);
+        }
+        else
+        {
+            bits = sign;
+        }
+    }
+    else if (exp == 0x1Fu)
+    {
+        bits = sign | 0x7F800000u | (mant << 13);
+    }
+    else
+    {
+        bits = sign | ((exp + (127 - 15)) << 23) | (mant << 13);
+    }
+    float out = 0.0f;
+    std::memcpy(&out, &bits, sizeof(float));
+    return out;
+}
+
+const float* getTensorFloatPtr(Ort::Value& tensor, std::vector<float>& fp32Scratch)
+{
+    auto info = tensor.GetTensorTypeAndShapeInfo();
+    const auto elemType = info.GetElementType();
+    if (elemType == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
+        return tensor.GetTensorData<float>();
+
+    if (elemType == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16)
+    {
+        const size_t count = info.GetElementCount();
+        const auto* rawHalf = reinterpret_cast<const uint16_t*>(tensor.GetTensorData<Ort::Float16_t>());
+        fp32Scratch.resize(count);
+        for (size_t i = 0; i < count; ++i)
+            fp32Scratch[i] = halfToFloat(rawHalf[i]);
+        return fp32Scratch.data();
+    }
+    return nullptr;
+}
+
 bool tryInt64ToInt(int64_t value, int* out)
 {
     if (!out)
@@ -224,7 +281,8 @@ std::string GetDMLDeviceName(int deviceId)
 DirectMLDetector::DirectMLDetector(const std::string& model_path, int deviceId, bool cpuOnly)
     :
     env(getDmlOrtLogLevel(), "DML_Detector"),
-    memory_info(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault))
+    memory_info(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault)),
+    cpu_output_memory_info(Ort::MemoryInfo::CreateCpu(OrtDeviceAllocator, OrtMemTypeCPU))
 {
     device_id=std::max(0,deviceId);
     cpu_only=cpuOnly;
@@ -239,6 +297,10 @@ DirectMLDetector::~DirectMLDetector()
 {
     shouldExit = true;
     inferenceCV.notify_all();
+    session = Ort::Session{ nullptr };
+#if !defined(USE_CUDA) && defined(AIMBOT_HAS_DIRECTML_EX)
+    gpu_context.reset();
+#endif
 }
 
 bool DirectMLDetector::isReady() const
@@ -261,7 +323,46 @@ Ort::SessionOptions DirectMLDetector::createSessionOptions(
 
     if (useDirectML)
     {
-        Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_DML(options, device_id));
+        bool attachedCustomDml = false;
+#if !defined(USE_CUDA) && defined(AIMBOT_HAS_DIRECTML_EX)
+        if (!gpu_context)
+        {
+            auto candidate = std::make_unique<DmlGpuContext>();
+            std::string initErr;
+            if (candidate->initialize(device_id, &initErr))
+            {
+                gpu_context = std::move(candidate);
+            }
+            else
+            {
+                std::cerr << "[DML] D3D12 Compute context unavailable (" << initErr
+                          << "); falling back to standard DirectML provider." << std::endl;
+            }
+        }
+        if (gpu_context && gpu_context->isReady())
+        {
+            std::string epErr;
+            if (gpu_context->appendExecutionProvider(options, &epErr))
+            {
+                attachedCustomDml = true;
+            }
+            else
+            {
+                std::cerr << "[DML] SessionOptionsAppendExecutionProvider_DML1 failed (" << epErr
+                          << "); falling back to standard DirectML provider." << std::endl;
+                gpu_context.reset();
+            }
+        }
+#endif
+        if (!attachedCustomDml)
+        {
+            Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_DML(options, device_id));
+        }
+        using_gpu_io_binding = attachedCustomDml;
+    }
+    else
+    {
+        using_gpu_io_binding = false;
     }
 
     return options;
@@ -312,6 +413,7 @@ bool DirectMLDetector::tryInitializeModel(
         Ort::TypeInfo input_type_info = newSession.GetInputTypeInfo(0);
         auto input_tensor_info = input_type_info.GetTensorTypeAndShapeInfo();
         std::vector<int64_t> newInputShape = input_tensor_info.GetShape();
+        ONNXTensorElementDataType newInputElemType = input_tensor_info.GetElementType();
 
         int newModelInputH = -1;
         int newModelInputW = -1;
@@ -341,6 +443,7 @@ bool DirectMLDetector::tryInitializeModel(
             output_name_ptrs.push_back(name.c_str());
 
         input_shape = std::move(newInputShape);
+        model_input_type = newInputElemType;
         model_input_h = newModelInputH;
         model_input_w = newModelInputW;
         model_input_static = isStatic;
@@ -350,11 +453,21 @@ bool DirectMLDetector::tryInitializeModel(
         offset_output_index = newOffsetOutputIndex;
         sunpoint_raw_output = newSunpointRawOutput;
         using_directml_provider = useDirectML;
+        logged_first_zero_copy = false;
+        logged_first_zero_copy_error = false;
         model_ready.store(true);
 
         std::string displayPath = (memoryData && memorySize > 0) ? "[embedded]" : model_path;
         std::cout << "[DML] Model initialized with " << providerLabel
                   << " provider: " << displayPath << std::endl;
+
+        if (useDirectML && using_gpu_io_binding)
+        {
+            std::cout << "[DML] Native D3D12 Compute + Zero-Copy IoBinding active on "
+                      << GetDMLDeviceName(device_id)
+                      << (model_input_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16 ? " (FP16)" : " (FP32)")
+                      << std::endl;
+        }
 
         if (useDirectML && config.verbose)
             std::cout << "[DirectML] Using adapter: " << GetDMLDeviceName(device_id) << std::endl;
@@ -555,6 +668,216 @@ void DirectMLDetector::preprocessFrameToTensor(const cv::Mat& frame, float* dst,
     cv::split(preprocessFloatBuffer, bgrToRgbPlanes);
 }
 
+std::vector<std::vector<Detection>> DirectMLDetector::decodeOutputs(
+    std::vector<Ort::Value>& output_tensors,
+    size_t batch_size,
+    int target_w,
+    int target_h,
+    const std::vector<std::pair<int, int>>& orig_sizes,
+    const NodeGraph::Node& settings,
+    std::chrono::duration<double, std::milli>& nmsTimeTmp)
+{
+    std::vector<std::vector<Detection>> empty;
+    if (output_tensors.empty())
+        return empty;
+
+    std::vector<std::vector<Detection>> batchDetections(batch_size);
+    const float conf_thr = static_cast<float>(NodeGraph::parameter(settings, "confidence_threshold"));
+    const float nms_thr = static_cast<float>(NodeGraph::parameter(settings, "nms_threshold"));
+    const int max_detections = std::max(1, static_cast<int>(NodeGraph::parameter(settings, "max_detections")));
+
+    outputFp32Scratch.resize(output_tensors.size());
+
+    if (sunpoint_raw_output)
+    {
+        const int heatIdx = heat_output_index;
+        const int boxIdx = box_output_index;
+        const int offsetIdx = offset_output_index;
+        if (heatIdx < 0 || boxIdx < 0 || offsetIdx < 0)
+        {
+            std::cerr << "[DirectMLDetector] SunPoint raw outputs are missing." << std::endl;
+            return empty;
+        }
+
+        const float* heatData = getTensorFloatPtr(output_tensors[heatIdx], outputFp32Scratch[heatIdx]);
+        const float* boxData = getTensorFloatPtr(output_tensors[boxIdx], outputFp32Scratch[boxIdx]);
+        const float* offsetData = getTensorFloatPtr(output_tensors[offsetIdx], outputFp32Scratch[offsetIdx]);
+        if (!heatData || !boxData || !offsetData)
+            return empty;
+
+        std::vector<int64_t> heatShape = output_tensors[heatIdx].GetTensorTypeAndShapeInfo().GetShape();
+        std::vector<int64_t> boxShape = output_tensors[boxIdx].GetTensorTypeAndShapeInfo().GetShape();
+        std::vector<int64_t> offsetShape = output_tensors[offsetIdx].GetTensorTypeAndShapeInfo().GetShape();
+
+        for (size_t b = 0; b < batch_size; ++b)
+        {
+            std::vector<Detection> detections = decodeSunPointRaw(
+                heatData,
+                heatShape,
+                boxData,
+                boxShape,
+                offsetData,
+                offsetShape,
+                static_cast<int>(b),
+                target_w,
+                target_h,
+                conf_thr,
+                nms_thr,
+                max_detections,
+                &nmsTimeTmp);
+
+            const int orig_w = orig_sizes[b].first;
+            const int orig_h = orig_sizes[b].second;
+            if (target_w != orig_w || target_h != orig_h)
+            {
+                float scaleX = static_cast<float>(orig_w) / target_w;
+                float scaleY = static_cast<float>(orig_h) / target_h;
+                for (auto& d : detections)
+                {
+                    d.box.x = static_cast<int>(d.box.x * scaleX);
+                    d.box.y = static_cast<int>(d.box.y * scaleY);
+                    d.box.width = static_cast<int>(d.box.width * scaleX);
+                    d.box.height = static_cast<int>(d.box.height * scaleY);
+                }
+            }
+
+            batchDetections[b] = std::move(detections);
+        }
+        return batchDetections;
+    }
+
+    const float* outData = getTensorFloatPtr(output_tensors.front(), outputFp32Scratch.front());
+    if (!outData)
+        return empty;
+
+    Ort::TensorTypeAndShapeInfo outInfo = output_tensors.front().GetTensorTypeAndShapeInfo();
+    std::vector<int64_t> outShape = outInfo.GetShape();
+    if (outShape.size() < 3)
+    {
+        std::cerr << "[DirectMLDetector] Unexpected output tensor rank." << std::endl;
+        return empty;
+    }
+
+    int rows = 0;
+    int cols = 0;
+    if (!tryInt64ToInt(outShape[1], &rows) || !tryInt64ToInt(outShape[2], &cols) || rows <= 0 || cols <= 0)
+    {
+        std::cerr << "[DirectMLDetector] Output tensor dimensions are invalid." << std::endl;
+        return empty;
+    }
+    const int explicitClasses = static_cast<int>(NodeGraph::parameter(settings, "class_count"));
+    const int num_classes = explicitClasses > 0 ? explicitClasses : rows - 4;
+
+    for (size_t b = 0; b < batch_size; ++b)
+    {
+        const float* ptr = outData + b * rows * cols;
+        std::vector<int64_t> shp = { static_cast<int64_t>(rows), static_cast<int64_t>(cols) };
+        std::vector<Detection> detections = postProcessYoloDML(ptr, shp, num_classes, conf_thr, nms_thr, max_detections, &nmsTimeTmp);
+
+        const int orig_w = orig_sizes[b].first;
+        const int orig_h = orig_sizes[b].second;
+        if (target_w != orig_w || target_h != orig_h)
+        {
+            float scaleX = static_cast<float>(orig_w) / target_w;
+            float scaleY = static_cast<float>(orig_h) / target_h;
+            for (auto& d : detections)
+            {
+                d.box.x = static_cast<int>(d.box.x * scaleX);
+                d.box.y = static_cast<int>(d.box.y * scaleY);
+                d.box.width = static_cast<int>(d.box.width * scaleX);
+                d.box.height = static_cast<int>(d.box.height * scaleY);
+            }
+        }
+
+        batchDetections[b] = std::move(detections);
+    }
+
+    return batchDetections;
+}
+
+std::vector<Detection> DirectMLDetector::detectGpuSurface(
+    const DmlSharedSurface& surface,
+    const NodeGraph::Node& settings,
+    bool* usedZeroCopy)
+{
+    if (usedZeroCopy) *usedZeroCopy = false;
+    std::vector<Detection> empty;
+    if (!isReady() || !surface.valid())
+        return empty;
+
+#if !defined(USE_CUDA) && defined(AIMBOT_HAS_DIRECTML_EX)
+    if (!using_directml_provider || !using_gpu_io_binding || !gpu_context || !gpu_context->matchesAdapter(surface.adapterLuid))
+        return empty;
+    if (output_name_ptrs.empty())
+        return empty;
+
+    const int model_h = model_input_h;
+    const int model_w = model_input_w;
+    const bool useFixed = (model_input_static || NodeGraph::parameter(settings, "fixed_input_size") != 0) && model_h > 0 && model_w > 0;
+    const int target_h = useFixed ? model_h : surface.height;
+    const int target_w = useFixed ? model_w : surface.width;
+    if (target_h <= 0 || target_w <= 0)
+        return empty;
+
+    auto t0 = std::chrono::steady_clock::now();
+    std::string gpuErr;
+    if (!gpu_context->preprocessSharedSurface(surface, target_w, target_h, model_input_type, &gpuErr))
+    {
+        zeroCopyErrorsTotal.fetch_add(1, std::memory_order_relaxed);
+        if (!logged_first_zero_copy_error)
+        {
+            logged_first_zero_copy_error = true;
+            std::cerr << "[DML] Zero-Copy shared surface failed, falling back to CPU frame: "
+                      << (gpuErr.empty() ? "unknown error" : gpuErr) << std::endl;
+        }
+        return empty;
+    }
+    auto t1 = std::chrono::steady_clock::now();
+
+    const size_t elemBytes = (model_input_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) ? 2 : 4;
+    const size_t byteSize = static_cast<size_t>(3) * static_cast<size_t>(target_h) * static_cast<size_t>(target_w) * elemBytes;
+    std::vector<int64_t> ort_input_shape{ 1, 3, static_cast<int64_t>(target_h), static_cast<int64_t>(target_w) };
+
+    Ort::Value gpuInputTensor = gpu_context->createBoundInputTensor(ort_input_shape, model_input_type, byteSize);
+    Ort::IoBinding ioBinding(session);
+    ioBinding.BindInput(input_name.c_str(), gpuInputTensor);
+    for (const auto& outName : output_names)
+        ioBinding.BindOutput(outName.c_str(), cpu_output_memory_info);
+
+    auto t2 = std::chrono::steady_clock::now();
+    session.Run(Ort::RunOptions{ nullptr }, ioBinding);
+    auto t3 = std::chrono::steady_clock::now();
+
+    auto output_tensors = ioBinding.GetOutputValues();
+    auto t4 = std::chrono::steady_clock::now();
+
+    std::chrono::duration<double, std::milli> nmsTimeTmp{ 0 };
+    std::vector<std::pair<int, int>> origSizes{ { surface.width, surface.height } };
+    auto batch = decodeOutputs(output_tensors, 1, target_w, target_h, origSizes, settings, nmsTimeTmp);
+    auto t5 = std::chrono::steady_clock::now();
+
+    lastPreprocessTimeDML = t1 - t0;
+    lastInferenceTimeDML = t3 - t2;
+    lastCopyTimeDML = t4 - t3;
+    lastPostprocessTimeDML = t5 - t4;
+    lastNmsTimeDML = nmsTimeTmp;
+
+    zeroCopyFramesTotal.fetch_add(1, std::memory_order_relaxed);
+    if (!logged_first_zero_copy)
+    {
+        logged_first_zero_copy = true;
+        std::cout << "[DML] Zero-Copy GPU->GPU verified! First captured frame processed directly in VRAM "
+                  << "(preprocess=" << lastPreprocessTimeDML.count()
+                  << " ms, infer=" << lastInferenceTimeDML.count() << " ms)" << std::endl;
+    }
+
+    if (usedZeroCopy) *usedZeroCopy = true;
+    return batch.empty() ? empty : std::move(batch.front());
+#else
+    return empty;
+#endif
+}
+
 std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vector<cv::Mat>& frames, const NodeGraph::Node& settings)
 {
     std::vector<std::vector<Detection>> empty;
@@ -569,6 +892,60 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
     const int target_h = useFixed ? model_h : frames.front().rows;
     const int target_w = useFixed ? model_w : frames.front().cols;
     if(target_h<=0||target_w<=0)return empty;
+    if (output_name_ptrs.empty())
+    {
+        std::cerr << "[DirectMLDetector] No output tensors are defined." << std::endl;
+        return empty;
+    }
+
+    std::vector<std::pair<int, int>> origSizes;
+    origSizes.reserve(batch_size);
+    for (const auto& f : frames)
+        origSizes.emplace_back(f.cols, f.rows);
+
+#if !defined(USE_CUDA) && defined(AIMBOT_HAS_DIRECTML_EX)
+    if (using_directml_provider && using_gpu_io_binding && gpu_context && gpu_context->isReady())
+    {
+        auto t0 = std::chrono::steady_clock::now();
+        if (gpu_context->preprocessCpuBatch(frames, target_w, target_h, model_input_type, nullptr))
+        {
+            auto t1 = std::chrono::steady_clock::now();
+            const size_t elemBytes = (model_input_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) ? 2 : 4;
+            const size_t byteSize = batch_size * static_cast<size_t>(3) * static_cast<size_t>(target_h) * static_cast<size_t>(target_w) * elemBytes;
+            std::vector<int64_t> ort_input_shape{
+                static_cast<int64_t>(batch_size),
+                3,
+                static_cast<int64_t>(target_h),
+                static_cast<int64_t>(target_w)
+            };
+
+            Ort::Value gpuInputTensor = gpu_context->createBoundInputTensor(ort_input_shape, model_input_type, byteSize);
+            Ort::IoBinding ioBinding(session);
+            ioBinding.BindInput(input_name.c_str(), gpuInputTensor);
+            for (const auto& outName : output_names)
+                ioBinding.BindOutput(outName.c_str(), cpu_output_memory_info);
+
+            auto t2 = std::chrono::steady_clock::now();
+            session.Run(Ort::RunOptions{ nullptr }, ioBinding);
+            auto t3 = std::chrono::steady_clock::now();
+
+            auto output_tensors = ioBinding.GetOutputValues();
+            auto t4 = std::chrono::steady_clock::now();
+
+            std::chrono::duration<double, std::milli> nmsTimeTmp{ 0 };
+            auto batchDetections = decodeOutputs(output_tensors, batch_size, target_w, target_h, origSizes, settings, nmsTimeTmp);
+            auto t5 = std::chrono::steady_clock::now();
+
+            lastPreprocessTimeDML = t1 - t0;
+            lastInferenceTimeDML = t3 - t2;
+            lastCopyTimeDML = t4 - t3;
+            lastPostprocessTimeDML = t5 - t4;
+            lastNmsTimeDML = nmsTimeTmp;
+            gpuUploadFramesTotal.fetch_add(batch_size, std::memory_order_relaxed);
+            return batchDetections;
+        }
+    }
+#endif
 
     auto t0 = std::chrono::steady_clock::now();
     const size_t frameTensorSize =
@@ -593,11 +970,6 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
         ort_input_shape.data(), ort_input_shape.size());
 
     const char* input_names[] = { input_name.c_str() };
-    if (output_name_ptrs.empty())
-    {
-        std::cerr << "[DirectMLDetector] No output tensors are defined." << std::endl;
-        return empty;
-    }
 
     auto t2 = std::chrono::steady_clock::now();
     auto output_tensors = session.Run(Ort::RunOptions{ nullptr },
@@ -605,116 +977,9 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
         output_name_ptrs.data(), output_name_ptrs.size());
     auto t3 = std::chrono::steady_clock::now();
 
-    std::vector<std::vector<Detection>> batchDetections(batch_size);
-    const float conf_thr = static_cast<float>(NodeGraph::parameter(settings,"confidence_threshold"));
-    const float nms_thr = static_cast<float>(NodeGraph::parameter(settings,"nms_threshold"));
-    const int max_detections = std::max(1, static_cast<int>(NodeGraph::parameter(settings,"max_detections")));
-
     auto t4 = std::chrono::steady_clock::now();
     std::chrono::duration<double, std::milli> nmsTimeTmp{ 0 };
-
-    if (sunpoint_raw_output)
-    {
-        const int heatIdx = heat_output_index;
-        const int boxIdx = box_output_index;
-        const int offsetIdx = offset_output_index;
-        if (heatIdx < 0 || boxIdx < 0 || offsetIdx < 0)
-        {
-            std::cerr << "[DirectMLDetector] SunPoint raw outputs are missing." << std::endl;
-            return empty;
-        }
-
-        float* heatData = output_tensors[heatIdx].GetTensorMutableData<float>();
-        float* boxData = output_tensors[boxIdx].GetTensorMutableData<float>();
-        float* offsetData = output_tensors[offsetIdx].GetTensorMutableData<float>();
-        std::vector<int64_t> heatShape = output_tensors[heatIdx].GetTensorTypeAndShapeInfo().GetShape();
-        std::vector<int64_t> boxShape = output_tensors[boxIdx].GetTensorTypeAndShapeInfo().GetShape();
-        std::vector<int64_t> offsetShape = output_tensors[offsetIdx].GetTensorTypeAndShapeInfo().GetShape();
-
-        for (size_t b = 0; b < batch_size; ++b)
-        {
-            std::vector<Detection> detections = decodeSunPointRaw(
-                heatData,
-                heatShape,
-                boxData,
-                boxShape,
-                offsetData,
-                offsetShape,
-                static_cast<int>(b),
-                target_w,
-                target_h,
-                conf_thr,
-                nms_thr,
-                max_detections,
-                &nmsTimeTmp);
-
-            if (target_w != frames[b].cols || target_h != frames[b].rows)
-            {
-                float scaleX = static_cast<float>(frames[b].cols) / target_w;
-                float scaleY = static_cast<float>(frames[b].rows) / target_h;
-                for (auto& d : detections)
-                {
-                    d.box.x = static_cast<int>(d.box.x * scaleX);
-                    d.box.y = static_cast<int>(d.box.y * scaleY);
-                    d.box.width = static_cast<int>(d.box.width * scaleX);
-                    d.box.height = static_cast<int>(d.box.height * scaleY);
-                }
-            }
-
-            batchDetections[b] = std::move(detections);
-        }
-
-        auto t5 = std::chrono::steady_clock::now();
-        lastPreprocessTimeDML = t1 - t0;
-        lastInferenceTimeDML = t3 - t2;
-        lastCopyTimeDML = t4 - t3;
-        lastPostprocessTimeDML = t5 - t4;
-        lastNmsTimeDML = nmsTimeTmp;
-        return batchDetections;
-    }
-
-    float* outData = output_tensors.front().GetTensorMutableData<float>();
-    Ort::TensorTypeAndShapeInfo outInfo = output_tensors.front().GetTensorTypeAndShapeInfo();
-    std::vector<int64_t> outShape = outInfo.GetShape(); // [B, rows, cols]
-    if (outShape.size() < 3)
-    {
-        std::cerr << "[DirectMLDetector] Unexpected output tensor rank." << std::endl;
-        return empty;
-    }
-
-    int rows = 0;
-    int cols = 0;
-    if (!tryInt64ToInt(outShape[1], &rows) || !tryInt64ToInt(outShape[2], &cols) || rows <= 0 || cols <= 0)
-    {
-        std::cerr << "[DirectMLDetector] Output tensor dimensions are invalid." << std::endl;
-        return empty;
-    }
-    const int explicitClasses=static_cast<int>(NodeGraph::parameter(settings,"class_count"));
-    const int num_classes = explicitClasses>0?explicitClasses:rows-4;
-
-    for (size_t b = 0; b < batch_size; ++b)
-    {
-        const float* ptr = outData + b * rows * cols;
-        std::vector<Detection> detections;
-
-        std::vector<int64_t> shp = { static_cast<int64_t>(rows), static_cast<int64_t>(cols) };
-        detections = postProcessYoloDML(ptr, shp, num_classes, conf_thr, nms_thr, max_detections, &nmsTimeTmp);
-
-        if (target_w != frames[b].cols || target_h != frames[b].rows)
-        {
-            float scaleX = static_cast<float>(frames[b].cols) / target_w;
-            float scaleY = static_cast<float>(frames[b].rows) / target_h;
-            for (auto& d : detections)
-            {
-                d.box.x = static_cast<int>(d.box.x * scaleX);
-                d.box.y = static_cast<int>(d.box.y * scaleY);
-                d.box.width = static_cast<int>(d.box.width * scaleX);
-                d.box.height = static_cast<int>(d.box.height * scaleY);
-            }
-        }
-
-        batchDetections[b] = std::move(detections);
-    }
+    auto batchDetections = decodeOutputs(output_tensors, batch_size, target_w, target_h, origSizes, settings, nmsTimeTmp);
     auto t5 = std::chrono::steady_clock::now();
 
     lastPreprocessTimeDML = t1 - t0;
@@ -722,6 +987,7 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
     lastCopyTimeDML = t4 - t3;
     lastPostprocessTimeDML = t5 - t4;
     lastNmsTimeDML = nmsTimeTmp;
+    cpuFallbackFramesTotal.fetch_add(batch_size, std::memory_order_relaxed);
 
     return batchDetections;
 }
@@ -737,6 +1003,20 @@ void DirectMLDetector::processFrame(
         std::lock_guard<std::mutex> lock(inferenceMutex);
         currentGraphFrame=std::move(packet);
         frameReady=true;
+        inferenceCV.notify_one();
+    });
+}
+
+void DirectMLDetector::processFrameGpu(
+    const DmlSharedSurface& surface,
+    std::chrono::steady_clock::time_point frameTimestamp)
+{
+    const auto generation = detectionBuffer.currentGeneration();
+    detectionBuffer.withCurrentGeneration(generation, [&] {
+        auto packet = NodeVision::makeFrameDmlGpu(surface, frameTimestamp, generation);
+        std::lock_guard<std::mutex> lock(inferenceMutex);
+        currentGraphFrame = std::move(packet);
+        frameReady = true;
         inferenceCV.notify_one();
     });
 }
@@ -771,19 +1051,43 @@ void DirectMLDetector::dmlInferenceThread()
                 slot.detector=std::make_unique<DirectMLDetector>(path,device,backend=="CPU");
                 if(!slot.detector->isReady())throw std::runtime_error("The selected model/provider could not be initialized.");
             }
-            const cv::Mat image=NodeVision::cpuImage(packet);
-            if(image.empty())throw std::runtime_error("Inference received an empty image.");
-            const auto detected=slot.detector->detectBatch({image},settings);
-            if(detected.empty())throw std::runtime_error("Model inference produced no output batch.");
+            std::vector<Detection> singleDetections;
+            bool ranZeroCopy = false;
+            const auto nativeStorage = NodeVision::storage(packet);
+            if (nativeStorage && nativeStorage->dmlGpu.valid() && backend != "CPU")
+            {
+                singleDetections = slot.detector->detectGpuSurface(nativeStorage->dmlGpu, settings, &ranZeroCopy);
+            }
+            if (!ranZeroCopy)
+            {
+                const cv::Mat image=NodeVision::cpuImage(packet);
+                if(image.empty())throw std::runtime_error("Inference received an empty image.");
+                const auto detected=slot.detector->detectBatch({image},settings);
+                if(detected.empty())throw std::runtime_error("Model inference produced no output batch.");
+                singleDetections = detected.back();
+            }
             auto result=std::make_shared<NodeGraph::DetectionFrame>();
             result->version=packet->version;result->generation=packet->generation;
             result->timestampSeconds=packet->timestampSeconds;result->width=packet->width;result->height=packet->height;result->fresh=true;
             result->modelName=NodeGraph::textParameter(settings,"model_path");
-            result->objects.reserve(detected.back().size());
-            for(const auto& detection:detected.back())result->objects.push_back({static_cast<double>(detection.box.x),static_cast<double>(detection.box.y),
+            result->objects.reserve(singleDetections.size());
+            for(const auto& detection:singleDetections)result->objects.push_back({static_cast<double>(detection.box.x),static_cast<double>(detection.box.y),
                 static_cast<double>(detection.box.width),static_cast<double>(detection.box.height),detection.classId,detection.confidence});
             lastPreprocessTimeDML=slot.detector->lastPreprocessTimeDML;lastInferenceTimeDML=slot.detector->lastInferenceTimeDML;
             lastCopyTimeDML=slot.detector->lastCopyTimeDML;lastPostprocessTimeDML=slot.detector->lastPostprocessTimeDML;lastNmsTimeDML=slot.detector->lastNmsTimeDML;
+            uint64_t zcSum = 0, upSum = 0, fbSum = 0, errSum = 0;
+            for (const auto& kv : models)
+            {
+                if (!kv.second.detector) continue;
+                zcSum += kv.second.detector->zeroCopyFramesTotal.load(std::memory_order_relaxed);
+                upSum += kv.second.detector->gpuUploadFramesTotal.load(std::memory_order_relaxed);
+                fbSum += kv.second.detector->cpuFallbackFramesTotal.load(std::memory_order_relaxed);
+                errSum += kv.second.detector->zeroCopyErrorsTotal.load(std::memory_order_relaxed);
+            }
+            zeroCopyFramesTotal.store(zcSum, std::memory_order_relaxed);
+            gpuUploadFramesTotal.store(upSum, std::memory_order_relaxed);
+            cpuFallbackFramesTotal.store(fbSum, std::memory_order_relaxed);
+            zeroCopyErrorsTotal.store(errSum, std::memory_order_relaxed);
             slot.error.clear();NodeVision::reportError(nodeKey,"");
             return result;
         }

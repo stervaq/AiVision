@@ -447,6 +447,73 @@ void draw_stats()
             ImGui::Text("DDA GPU missed/coalesced: %.1f/s", gpuMissedRate);
             ImGui::Text("DDA CPU fallback: %.1f/s | attempts: %.1f/s", cpuFallbackFrameRate, cpuFallbackAttemptRate);
         }
+#else
+        if (dml_detector)
+        {
+            static uint64_t lastZeroCopy = 0;
+            static uint64_t lastGpuUpload = 0;
+            static uint64_t lastCpuFallback = 0;
+            static double lastDmlStatsTime = 0.0;
+            static float zeroCopyRate = 0.0f;
+            static float gpuUploadRate = 0.0f;
+            static float cpuFallbackRate = 0.0f;
+
+            const uint64_t zcTotal = dml_detector->zeroCopyFramesTotal.load(std::memory_order_relaxed);
+            const uint64_t upTotal = dml_detector->gpuUploadFramesTotal.load(std::memory_order_relaxed);
+            const uint64_t fbTotal = dml_detector->cpuFallbackFramesTotal.load(std::memory_order_relaxed);
+            const uint64_t errTotal = dml_detector->zeroCopyErrorsTotal.load(std::memory_order_relaxed);
+
+            if (lastDmlStatsTime <= 0.0)
+            {
+                lastZeroCopy = zcTotal;
+                lastGpuUpload = upTotal;
+                lastCpuFallback = fbTotal;
+                lastDmlStatsTime = now;
+            }
+            else if (now - lastDmlStatsTime >= 1.0)
+            {
+                const float dt = static_cast<float>(std::max(0.001, now - lastDmlStatsTime));
+                zeroCopyRate = static_cast<float>(zcTotal - lastZeroCopy) / dt;
+                gpuUploadRate = static_cast<float>(upTotal - lastGpuUpload) / dt;
+                cpuFallbackRate = static_cast<float>(fbTotal - lastCpuFallback) / dt;
+                lastZeroCopy = zcTotal;
+                lastGpuUpload = upTotal;
+                lastCpuFallback = fbTotal;
+                lastDmlStatsTime = now;
+            }
+
+            ImGui::Separator();
+            const bool zeroCopyActive = (zeroCopyRate > 0.1f) || (zcTotal > 0 && upTotal == 0 && fbTotal == 0);
+            if (zeroCopyActive)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.35f, 1.0f, 0.45f, 1.0f));
+                ImGui::Text("D3D12 Pipeline: Zero-Copy Active (GPU -> GPU)");
+                ImGui::PopStyleColor();
+            }
+            else if (gpuUploadRate > 0.1f || upTotal > 0)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.85f, 1.0f, 1.0f));
+                ImGui::Text("D3D12 Pipeline: GPU Compute Upload (CPU Capture)");
+                ImGui::PopStyleColor();
+            }
+            else
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.78f, 0.28f, 1.0f));
+                ImGui::Text("D3D12 Pipeline: Waiting for frames / CPU Fallback");
+                ImGui::PopStyleColor();
+            }
+
+            ImGui::Text("Zero-Copy frames: %.1f/s (total: %llu)", zeroCopyRate, static_cast<unsigned long long>(zcTotal));
+            ImGui::Text("GPU Upload: %.1f/s (%llu) | CPU Fallback: %.1f/s (%llu)",
+                gpuUploadRate, static_cast<unsigned long long>(upTotal),
+                cpuFallbackRate, static_cast<unsigned long long>(fbTotal));
+            if (errTotal > 0)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.4f, 0.4f, 1.0f));
+                ImGui::Text("Zero-Copy fallback errors: %llu", static_cast<unsigned long long>(errTotal));
+                ImGui::PopStyleColor();
+            }
+        }
 #endif
 
         OverlayUI::EndSection();

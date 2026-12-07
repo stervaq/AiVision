@@ -12,6 +12,9 @@
 #ifdef USE_CUDA
 #include <cuda_d3d11_interop.h>
 #include <cuda_runtime_api.h>
+#else
+#include <d3d11_4.h>
+#include <wrl/client.h>
 #endif
 
 #include "duplication_api_capture.h"
@@ -171,7 +174,7 @@ public:
         outMonitorDevice = WideToUtf8(oDesc.DeviceName);
 
         {
-            D3D_FEATURE_LEVEL featureLevels[] = { D3D_FEATURE_LEVEL_11_0 };
+            D3D_FEATURE_LEVEL featureLevels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
             UINT createDeviceFlags = 0;
 
             hr = D3D11CreateDevice(
@@ -180,7 +183,7 @@ public:
                 nullptr,
                 createDeviceFlags,
                 featureLevels,
-                1,
+                ARRAYSIZE(featureLevels),
                 D3D11_SDK_VERSION,
                 &m_device,
                 nullptr,
@@ -350,6 +353,8 @@ DuplicationAPIScreenCapture::DuplicationAPIScreenCapture(int desiredWidth, int d
     }
 #ifdef USE_CUDA
     createCudaInteropTexture();
+#else
+    createDmlSharedPool();
 #endif
 }
 
@@ -357,6 +362,8 @@ DuplicationAPIScreenCapture::~DuplicationAPIScreenCapture()
 {
 #ifdef USE_CUDA
     releaseCudaInteropTexture();
+#else
+    releaseDmlSharedPool();
 #endif
     if (m_ddaManager)
     {
@@ -691,6 +698,240 @@ void DuplicationAPIScreenCapture::releaseCudaInteropTexture()
 
     SafeRelease(&interopTextureGPU);
     cudaInteropReady = false;
+}
+#else
+struct DmlDdaSharedPool
+{
+    static std::atomic<uint64_t> nextPoolId;
+
+    uint64_t poolId = 0;
+    LUID adapterLuid{};
+    int width = 0;
+    int height = 0;
+    std::mutex contextMutex;
+    Microsoft::WRL::ComPtr<ID3D11Device5> device5;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext4> context4;
+    Microsoft::WRL::ComPtr<ID3D11Fence> fence;
+    HANDLE sharedFenceHandle = nullptr;
+    std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, DmlSharedSurface::kMaxSlots> slotTextures{};
+    std::array<HANDLE, DmlSharedSurface::kMaxSlots> sharedTexHandles{};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> lazyStagingTex;
+    uint64_t fenceValue = 0;
+    uint32_t writeSlot = 0;
+
+    ~DmlDdaSharedPool()
+    {
+        for (HANDLE& h : sharedTexHandles)
+        {
+            if (h)
+            {
+                CloseHandle(h);
+                h = nullptr;
+            }
+        }
+        if (sharedFenceHandle)
+        {
+            CloseHandle(sharedFenceHandle);
+            sharedFenceHandle = nullptr;
+        }
+    }
+};
+
+std::atomic<uint64_t> DmlDdaSharedPool::nextPoolId{ 1 };
+
+bool DuplicationAPIScreenCapture::createDmlSharedPool()
+{
+    releaseDmlSharedPool();
+    if (!d3dDevice || !d3dContext || regionWidth <= 0 || regionHeight <= 0)
+        return false;
+
+    auto pool = std::make_shared<DmlDdaSharedPool>();
+    pool->poolId = DmlDdaSharedPool::nextPoolId.fetch_add(1, std::memory_order_relaxed);
+    pool->width = regionWidth;
+    pool->height = regionHeight;
+
+    if (FAILED(d3dDevice->QueryInterface(IID_PPV_ARGS(&pool->device5))) || !pool->device5)
+        return false;
+    if (FAILED(d3dContext->QueryInterface(IID_PPV_ARGS(&pool->context4))) || !pool->context4)
+        return false;
+
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    if (FAILED(d3dDevice->QueryInterface(IID_PPV_ARGS(&dxgiDevice))) ||
+        FAILED(dxgiDevice->GetAdapter(&adapter)))
+        return false;
+
+    DXGI_ADAPTER_DESC adapterDesc{};
+    if (FAILED(adapter->GetDesc(&adapterDesc)))
+        return false;
+    pool->adapterLuid = adapterDesc.AdapterLuid;
+
+    HRESULT hr = pool->device5->CreateFence(0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(&pool->fence));
+    if (FAILED(hr) || !pool->fence)
+        return false;
+
+    hr = pool->fence->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &pool->sharedFenceHandle);
+    if (FAILED(hr) || !pool->sharedFenceHandle)
+        return false;
+
+    D3D11_TEXTURE2D_DESC texDesc{};
+    texDesc.Width = static_cast<UINT>(regionWidth);
+    texDesc.Height = static_cast<UINT>(regionHeight);
+    texDesc.MipLevels = 1;
+    texDesc.ArraySize = 1;
+    texDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    texDesc.SampleDesc.Count = 1;
+    texDesc.Usage = D3D11_USAGE_DEFAULT;
+    texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    texDesc.CPUAccessFlags = 0;
+    texDesc.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
+
+    for (uint32_t i = 0; i < DmlSharedSurface::kMaxSlots; ++i)
+    {
+        hr = pool->device5->CreateTexture2D(&texDesc, nullptr, &pool->slotTextures[i]);
+        if (FAILED(hr) || !pool->slotTextures[i])
+            return false;
+
+        Microsoft::WRL::ComPtr<IDXGIResource1> dxgiRes1;
+        hr = pool->slotTextures[i].As(&dxgiRes1);
+        if (FAILED(hr) || !dxgiRes1)
+            return false;
+
+        hr = dxgiRes1->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &pool->sharedTexHandles[i]);
+        if (FAILED(hr) || !pool->sharedTexHandles[i])
+            return false;
+    }
+
+    D3D11_TEXTURE2D_DESC stageDesc = texDesc;
+    stageDesc.Usage = D3D11_USAGE_STAGING;
+    stageDesc.BindFlags = 0;
+    stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    stageDesc.MiscFlags = 0;
+    hr = pool->device5->CreateTexture2D(&stageDesc, nullptr, &pool->lazyStagingTex);
+    if (FAILED(hr) || !pool->lazyStagingTex)
+        return false;
+
+    dmlSharedPool_ = std::move(pool);
+    return true;
+}
+
+void DuplicationAPIScreenCapture::releaseDmlSharedPool()
+{
+    dmlSharedPool_.reset();
+}
+
+bool DuplicationAPIScreenCapture::GetNextFrameDmlGpu(
+    DmlSharedSurface& outSurface,
+    bool* skipCpuFallback,
+    bool* keepCaptureAlive)
+{
+    if (skipCpuFallback) *skipCpuFallback = false;
+    if (keepCaptureAlive) *keepCaptureAlive = false;
+
+    if (!m_ddaManager || !m_ddaManager->m_duplication || !dmlSharedPool_)
+        return false;
+
+    auto pool = dmlSharedPool_;
+    std::unique_lock<std::mutex> ctxLock(pool->contextMutex);
+
+    FrameContext frameCtx;
+    HRESULT hr = m_ddaManager->AcquireFrame(frameCtx, 0);
+    if (hr == DXGI_ERROR_WAIT_TIMEOUT)
+    {
+        if (skipCpuFallback) *skipCpuFallback = true;
+        return false;
+    }
+    if (hr == DXGI_ERROR_ACCESS_LOST ||
+        hr == DXGI_ERROR_DEVICE_RESET ||
+        hr == DXGI_ERROR_DEVICE_REMOVED ||
+        hr == DXGI_ERROR_INVALID_CALL)
+    {
+        capture_method_changed.store(true);
+        if (skipCpuFallback) *skipCpuFallback = true;
+        return false;
+    }
+    if (FAILED(hr))
+    {
+        if (frameCtx.hasAcquiredFrame)
+            m_ddaManager->ReleaseFrame();
+        return false;
+    }
+
+    if (!frameCtx.texture)
+    {
+        if (frameCtx.hasAcquiredFrame)
+            m_ddaManager->ReleaseFrame();
+        if (skipCpuFallback) *skipCpuFallback = true;
+        if (keepCaptureAlive) *keepCaptureAlive = true;
+        return false;
+    }
+
+    const int copyWidth = std::min(regionWidth, std::max(1, screenWidth));
+    const int copyHeight = std::min(regionHeight, std::max(1, screenHeight));
+    const int left = std::max(0, (screenWidth - copyWidth) / 2);
+    const int top = std::max(0, (screenHeight - copyHeight) / 2);
+
+    D3D11_BOX sourceRegion{};
+    sourceRegion.left = static_cast<UINT>(left);
+    sourceRegion.top = static_cast<UINT>(top);
+    sourceRegion.front = 0;
+    sourceRegion.right = static_cast<UINT>(left + copyWidth);
+    sourceRegion.bottom = static_cast<UINT>(top + copyHeight);
+    sourceRegion.back = 1;
+
+    const uint32_t slot = pool->writeSlot;
+    pool->writeSlot = (pool->writeSlot + 1) % DmlSharedSurface::kMaxSlots;
+
+    pool->context4->CopySubresourceRegion(
+        pool->slotTextures[slot].Get(),
+        0,
+        0, 0, 0,
+        frameCtx.texture,
+        0,
+        &sourceRegion);
+
+    m_ddaManager->ReleaseFrame();
+    frameCtx.texture->Release();
+
+    const uint64_t signaledFence = ++pool->fenceValue;
+    hr = pool->context4->Signal(pool->fence.Get(), signaledFence);
+    if (FAILED(hr))
+        return false;
+    pool->context4->Flush();
+    ctxLock.unlock();
+
+    outSurface.adapterLuid = pool->adapterLuid;
+    outSurface.poolId = pool->poolId;
+    outSurface.slotIndex = slot;
+    outSurface.slotCount = DmlSharedSurface::kMaxSlots;
+    outSurface.allSlotTextureHandles = pool->sharedTexHandles;
+    outSurface.sharedFenceHandle = pool->sharedFenceHandle;
+    outSurface.fenceValue = signaledFence;
+    outSurface.width = pool->width;
+    outSurface.height = pool->height;
+    outSurface.poolLifetime = pool;
+    outSurface.downloadCpu = [pool, slot]() -> cv::Mat {
+        std::lock_guard<std::mutex> lock(pool->contextMutex);
+        if (!pool->context4 || !pool->lazyStagingTex || !pool->slotTextures[slot])
+            return {};
+        pool->context4->CopyResource(pool->lazyStagingTex.Get(), pool->slotTextures[slot].Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(pool->context4->Map(pool->lazyStagingTex.Get(), 0, D3D11_MAP_READ, 0, &mapped)))
+            return {};
+        cv::Mat cpuFrame(pool->height, pool->width, CV_8UC4);
+        const size_t rowBytes = static_cast<size_t>(pool->width) * 4;
+        for (int y = 0; y < pool->height; ++y)
+        {
+            std::memcpy(
+                cpuFrame.ptr<uint8_t>(y),
+                static_cast<const uint8_t*>(mapped.pData) + static_cast<size_t>(y) * mapped.RowPitch,
+                rowBytes);
+        }
+        pool->context4->Unmap(pool->lazyStagingTex.Get(), 0);
+        return cpuFrame;
+    };
+
+    return true;
 }
 #endif
 

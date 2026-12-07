@@ -37,6 +37,9 @@ enum class GpuCaptureStatus
     CudaArrayFailed,
     CudaCopyFailed
 };
+#else
+#include "dml_shared_frame.h"
+struct DmlDdaSharedPool;
 #endif
 
 #include "capture.h"
@@ -59,6 +62,12 @@ public:
         GpuCaptureStatus* status = nullptr,
         uint32_t* accumulatedFrames = nullptr,
         DdaCaptureFrameInfo* frameInfo = nullptr);
+#else
+    bool isDmlGpuReady() const noexcept { return dmlSharedPool_ != nullptr; }
+    bool GetNextFrameDmlGpu(
+        DmlSharedSurface& outSurface,
+        bool* skipCpuFallback = nullptr,
+        bool* keepCaptureAlive = nullptr);
 #endif
 
 private:
@@ -76,6 +85,8 @@ private:
     ID3D11Texture2D* interopTextureGPU = nullptr;
     cudaGraphicsResource* cudaInteropResource = nullptr;
     bool cudaInteropReady = false;
+#else
+    std::shared_ptr<DmlDdaSharedPool> dmlSharedPool_;
 #endif
 
     int screenWidth = 0;
@@ -90,6 +101,9 @@ private:
 #ifdef USE_CUDA
     bool createCudaInteropTexture();
     void releaseCudaInteropTexture();
+#else
+    bool createDmlSharedPool();
+    void releaseDmlSharedPool();
 #endif
 };
 

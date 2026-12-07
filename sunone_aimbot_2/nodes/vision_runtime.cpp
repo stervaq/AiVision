@@ -69,6 +69,16 @@ NodeGraph::FrameStream makeFrameGpu(const cv::cuda::GpuMat& image,
     frame->version=nextFrameVersion.fetch_add(1);frame->generation=generation;
     frame->timestampSeconds=seconds(timestamp);return frame;
 }
+#else
+NodeGraph::FrameStream makeFrameDmlGpu(const DmlSharedSurface& surface,
+    std::chrono::steady_clock::time_point timestamp,std::uint64_t generation)
+{
+    auto native=std::make_shared<FrameStorage>();native->dmlGpu=surface;
+    auto frame=std::make_shared<NodeGraph::FrameData>();
+    frame->storage=std::move(native);frame->width=surface.width;frame->height=surface.height;frame->gpu=true;
+    frame->version=nextFrameVersion.fetch_add(1);frame->generation=generation;
+    frame->timestampSeconds=seconds(timestamp);return frame;
+}
 #endif
 cv::Mat cpuImage(const NodeGraph::FrameStream& frame)
 {
@@ -76,6 +86,9 @@ cv::Mat cpuImage(const NodeGraph::FrameStream& frame)
     std::lock_guard<std::mutex> lock(native->cpuMutex);
 #ifdef USE_CUDA
     if(native->image.empty()&&!native->gpu.empty())native->gpu.download(native->image);
+#else
+    if(native->image.empty()&&native->dmlGpu.valid()&&native->dmlGpu.downloadCpu)
+        native->image=native->dmlGpu.downloadCpu();
 #endif
     return native->image;
 }

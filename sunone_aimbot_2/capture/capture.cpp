@@ -795,6 +795,22 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
                     CountGpuCaptureStatus(cudaDiag, GpuCaptureStatus::NotReady);
                 }
             }
+#else
+            if (activeCapturerMethod == "duplication_api" && dml_detector)
+            {
+                auto* duplicationCapture = dynamic_cast<DuplicationAPIScreenCapture*>(capturer.get());
+                if (duplicationCapture && duplicationCapture->isDmlGpuReady())
+                {
+                    DmlSharedSurface dmlSurface;
+                    if (duplicationCapture->GetNextFrameDmlGpu(
+                            dmlSurface, &skipCpuFallbackThisFrame, &keepCaptureAliveThisFrame))
+                    {
+                        frameTimestamp = std::chrono::steady_clock::now();
+                        dml_detector->processFrameGpu(dmlSurface, frameTimestamp);
+                        frameSubmittedToDetector = true;
+                    }
+                }
+            }
 #endif
 
             if (!frameSubmittedToDetector)

@@ -327,6 +327,7 @@ if(AIMBOT_USE_CUDA)
 else()
     list(APPEND AIMBOT_SOURCES
         "${SRC_DIR}/detector/dml_detector.cpp"
+        "${SRC_DIR}/detector/dml_gpu_context.cpp"
     )
 endif()
 
@@ -476,6 +477,7 @@ if(NOT AIMBOT_USE_CUDA AND
     target_include_directories(ai PRIVATE "${AIMBOT_DIRECTML_DIR}/include")
     target_link_libraries(ai PRIVATE
         d3d12
+        d3dcompiler
         "${AIMBOT_DIRECTML_DIR}/bin/x64-win/DirectML.lib"
     )
     target_compile_definitions(ai PRIVATE AIMBOT_HAS_DIRECTML_EX)
@@ -584,6 +586,31 @@ if(BUILD_TESTING)
         target_compile_options(overlay_window_geometry_tests PRIVATE /W3 /permissive- /EHsc)
     endif()
     add_test(NAME overlay_window_geometry_regressions COMMAND overlay_window_geometry_tests)
+    if(NOT AIMBOT_USE_CUDA AND TARGET ai AND EXISTS "${AIMBOT_DIRECTML_DIR}/include/DirectML.h")
+        # Compares the D3D12 compute preprocess + DirectML IoBinding path with the CPU
+        # reference. It skips itself when the model or a DirectML GPU is unavailable.
+        add_executable(dml_gpu_context_tests
+            "${CMAKE_SOURCE_DIR}/tests/dml_gpu_context_tests.cpp"
+            "${SRC_DIR}/detector/dml_gpu_context.cpp")
+        target_include_directories(dml_gpu_context_tests PRIVATE
+            "${SRC_DIR}" "${SRC_DIR}/detector" "${SRC_DIR}/include"
+            "${AIMBOT_OPENCV_INCLUDE_DIR}"
+            "${AIMBOT_ONNXRUNTIME_DIR}/build/native/include"
+            "${AIMBOT_DIRECTML_DIR}/include")
+        target_compile_definitions(dml_gpu_context_tests PRIVATE UNICODE _UNICODE _CONSOLE NOMINMAX AIMBOT_HAS_DIRECTML_EX)
+        target_link_libraries(dml_gpu_context_tests PRIVATE
+            "${AIMBOT_OPENCV_LIBRARY}"
+            "${AIMBOT_ONNXRUNTIME_DIR}/runtimes/win-x64/native/onnxruntime.lib"
+            "${AIMBOT_DIRECTML_DIR}/bin/x64-win/DirectML.lib"
+            d3d11 d3d12 dxgi d3dcompiler)
+        if(MSVC)
+            set_target_properties(dml_gpu_context_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+            target_compile_options(dml_gpu_context_tests PRIVATE /W3 /permissive- /EHsc)
+        endif()
+        add_dependencies(dml_gpu_context_tests ai)
+        add_test(NAME dml_gpu_context_regressions COMMAND dml_gpu_context_tests)
+        set_tests_properties(dml_gpu_context_regressions PROPERTIES TIMEOUT 60)
+    endif()
     # Exercise the real worker and control loop against fake input. This target
     # is backend independent and does not initialize CUDA, ORT or capture.
     add_executable(input_runtime_tests

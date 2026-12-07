@@ -3,6 +3,8 @@
 #include <opencv2/core.hpp>
 #ifdef USE_CUDA
 #include <opencv2/core/cuda.hpp>
+#else
+#include "include/dml_shared_frame.h"
 #endif
 #include <chrono>
 #include <functional>
@@ -18,6 +20,8 @@ struct FrameStorage
     cv::Mat source;
 #ifdef USE_CUDA
     cv::cuda::GpuMat gpu;
+#else
+    DmlSharedSurface dmlGpu;
 #endif
 };
 struct MaskStorage { cv::Mat mask; };
@@ -28,6 +32,9 @@ NodeGraph::FrameStream makeFrame(const cv::Mat& image,const cv::Mat& source,
     std::chrono::steady_clock::time_point timestamp,std::uint64_t generation);
 #ifdef USE_CUDA
 NodeGraph::FrameStream makeFrameGpu(const cv::cuda::GpuMat& image,
+    std::chrono::steady_clock::time_point timestamp,std::uint64_t generation);
+#else
+NodeGraph::FrameStream makeFrameDmlGpu(const DmlSharedSurface& surface,
     std::chrono::steady_clock::time_point timestamp,std::uint64_t generation);
 #endif
 std::shared_ptr<const FrameStorage> storage(const NodeGraph::FrameStream& frame);
