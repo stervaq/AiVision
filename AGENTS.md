@@ -31,9 +31,9 @@ AiVision is a Windows x64 C++17 real-time Computer Vision and AI workflow engine
 
 ## Commit Style
 Use Conventional Commits prefixes for all commit messages:
-- `fix:` — исправление ошибки/бага;
-- `perf:` — оптимизация скорости;
-- `refactor:` — переработка или чистка кода;
-- `docs:` — обновление документации (`README.md` и т.п.);
-- `test:` — добавление тестов;
-- `chore:` — рутинные задачи по проекту (настройка сборки, `.gitignore`, удаление лишних файлов).
+- `fix:` — bug fix;
+- `perf:` — performance optimization;
+- `refactor:` — code refactoring or cleanup;
+- `docs:` — documentation updates (`README.md`, etc.);
+- `test:` — adding or updating tests;
+- `chore:` — routine project tasks (build configuration, `.gitignore`, removing unused files).
