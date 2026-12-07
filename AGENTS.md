@@ -28,3 +28,12 @@ AiVision is a Windows x64 C++17 real-time Computer Vision and AI workflow engine
 4. **Paths:** Always resolve runtime assets (`models/`, `depth_models/`, configs) relative to the `ai.exe` directory, not `current_path()`.
 5. **Tracking & GPU tests:** Run `input_runtime_tests` after changes to `AimbotTarget`, `aim_kalman.h`, or `mouse_thread_loop.cpp`, and `dml_gpu_context_tests` after changes to `dml_gpu_context`, `onnx_fp16_converter`, or `dml_detector`.
 6. **Licensing:** Keep `LICENSE` and attribution in `README.md` intact.
+
+## Commit Style
+Use Conventional Commits prefixes for all commit messages:
+- `fix:` — исправление ошибки/бага;
+- `perf:` — оптимизация скорости;
+- `refactor:` — переработка или чистка кода;
+- `docs:` — обновление документации (`README.md` и т.п.);
+- `test:` — добавление тестов;
+- `chore:` — рутинные задачи по проекту (настройка сборки, `.gitignore`, удаление лишних файлов).
