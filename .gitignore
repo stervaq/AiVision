@@ -83,8 +83,6 @@ packages
 /sunone_aimbot_2/modules/TensorRT-10.14.1.48
 /sunone_aimbot_2/modules/TensorRT-*
 setup_opencv_dml_run.log
-setup_opencv_dml_run.log
-agents.md
 
 dist/
 *.dml_fp16
