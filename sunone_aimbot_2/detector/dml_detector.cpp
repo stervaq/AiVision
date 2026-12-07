@@ -20,6 +20,7 @@
 
 #include "dml_detector.h"
 #include "dml_gpu_context.h"
+#include "onnx_fp16_converter.h"
 #include "auth/embedded_model.h"
 #include "sunone_aimbot_2.h"
 #include "nodes/vision_runtime.h"
@@ -453,6 +454,7 @@ bool DirectMLDetector::tryInitializeModel(
         offset_output_index = newOffsetOutputIndex;
         sunpoint_raw_output = newSunpointRawOutput;
         using_directml_provider = useDirectML;
+        activeFp16Precision.store(model_input_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16, std::memory_order_relaxed);
         logged_first_zero_copy = false;
         logged_first_zero_copy_error = false;
         model_ready.store(true);
@@ -504,6 +506,7 @@ bool DirectMLDetector::initializeModel(const std::string& model_path)
     const bool hadReadySession = model_ready.load();
 
     std::vector<uint8_t> memoryBuffer;
+    std::vector<uint8_t> fp16MemoryBuffer;
     const void* memData = nullptr;
     size_t memSize = 0;
 
@@ -526,47 +529,100 @@ bool DirectMLDetector::initializeModel(const std::string& model_path)
         }
     }
 
-    auto runTryInit = [&](bool useDml, GraphOptimizationLevel level, const char* label, std::string* err) {
-        return tryInitializeModel(model_path, memData, memSize, useDml, level, label, err);
+    auto runTryInitWith = [&](const std::string& pathArg, const void* bufPtr, size_t bufLen,
+                              bool useDml, GraphOptimizationLevel level, const char* label, std::string* err) {
+        return tryInitializeModel(pathArg, bufPtr, bufLen, useDml, level, label, err);
     };
 
     bool success = false;
     if (cpu_only)
     {
         std::string error;
-        if (runTryInit(false, GraphOptimizationLevel::ORT_ENABLE_ALL, "CPU", &error))
+        if (runTryInitWith(model_path, memData, memSize, false, GraphOptimizationLevel::ORT_ENABLE_ALL, "CPU", &error))
             success = true;
         else
             std::cerr << "[DML] CPU initialization failed: " << error << std::endl;
     }
     else
     {
-        std::string directMlError;
-        if (runTryInit(true, GraphOptimizationLevel::ORT_ENABLE_ALL, "DirectML", &directMlError))
+        std::string effectiveModelPath = model_path;
+        const void* effectiveMemData = memData;
+        size_t effectiveMemSize = memSize;
+        bool usingAutoFp16 = false;
+
+        if (memData && memSize > 0)
         {
-            success = true;
+            auto conv = OnnxFp16Converter::convertModelMemory(
+                static_cast<const uint8_t*>(memData), memSize, fp16MemoryBuffer);
+            if (conv.status == OnnxFp16Converter::ConvertStatus::Converted && !fp16MemoryBuffer.empty())
+            {
+                effectiveMemData = fp16MemoryBuffer.data();
+                effectiveMemSize = fp16MemoryBuffer.size();
+                usingAutoFp16 = true;
+                std::cout << "[DML] Auto-converted embedded model FP32 -> FP16 in memory ("
+                          << conv.convertedTensors << " tensors)." << std::endl;
+            }
         }
         else
         {
+            bool usedCache = false;
+            bool builtNow = false;
+            std::string cacheMsg;
+            effectiveModelPath = OnnxFp16Converter::getOrCreateFp16CacheFile(
+                model_path, &usedCache, &builtNow, &cacheMsg);
+            if (usedCache && effectiveModelPath != model_path)
+            {
+                usingAutoFp16 = true;
+                if (builtNow)
+                {
+                    std::cout << "[DML] Auto-converted ONNX model FP32 -> FP16 (" << cacheMsg
+                              << ") -> " << effectiveModelPath << std::endl;
+                }
+                else
+                {
+                    std::cout << "[DML] Using cached FP16 model: " << effectiveModelPath << std::endl;
+                }
+            }
+        }
+
+        auto tryDirectMlChain = [&](const std::string& p, const void* mPtr, size_t mLen) -> bool {
+            std::string directMlError;
+            if (runTryInitWith(p, mPtr, mLen, true, GraphOptimizationLevel::ORT_ENABLE_ALL, "DirectML", &directMlError))
+                return true;
             std::string directMlCompatError;
             std::cerr << "[DML] Retrying DirectML with compatibility graph optimizations." << std::endl;
-            if (runTryInit(true, GraphOptimizationLevel::ORT_ENABLE_BASIC, "DirectML compatibility", &directMlCompatError))
+            return runTryInitWith(p, mPtr, mLen, true, GraphOptimizationLevel::ORT_ENABLE_BASIC, "DirectML compatibility", &directMlCompatError);
+        };
+
+        if (tryDirectMlChain(effectiveModelPath, effectiveMemData, effectiveMemSize))
+        {
+            success = true;
+        }
+        else if (usingAutoFp16)
+        {
+            std::cerr << "[DML] Auto-FP16 session could not start; falling back to original FP32 model." << std::endl;
+            if (!memData && effectiveModelPath != model_path)
+            {
+                std::error_code rmEc;
+                std::filesystem::remove(std::filesystem::u8path(effectiveModelPath), rmEc);
+            }
+            if (tryDirectMlChain(model_path, memData, memSize))
+                success = true;
+        }
+
+        if (!success)
+        {
+            std::string cpuError;
+            std::cerr << "[DML] Falling back to ONNX Runtime CPU provider. Detection may be slower." << std::endl;
+            if (runTryInitWith(model_path, memData, memSize, false, GraphOptimizationLevel::ORT_ENABLE_ALL, "CPU", &cpuError))
             {
                 success = true;
-            }
-            else
-            {
-                std::string cpuError;
-                std::cerr << "[DML] Falling back to ONNX Runtime CPU provider. Detection may be slower." << std::endl;
-                if (runTryInit(false, GraphOptimizationLevel::ORT_ENABLE_ALL, "CPU", &cpuError))
-                {
-                    success = true;
-                }
             }
         }
     }
 
-    // Securely wipe decrypted buffer from RAM after session creation
+    // Securely wipe decrypted buffers from RAM after session creation
+    EmbeddedModel::SecureWipe(fp16MemoryBuffer);
     EmbeddedModel::SecureWipe(memoryBuffer);
 
     if (success)
@@ -965,9 +1021,25 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
         static_cast<int64_t>(target_h),
         static_cast<int64_t>(target_w)
     };
-    Ort::Value input_tensor = Ort::Value::CreateTensor<float>(
-        memory_info, input_tensor_values.data(), input_tensor_values.size(),
-        ort_input_shape.data(), ort_input_shape.size());
+    Ort::Value input_tensor{ nullptr };
+    if (model_input_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16)
+    {
+        input_tensor_fp16_values.resize(input_tensor_values.size());
+        for (size_t i = 0; i < input_tensor_values.size(); ++i)
+            input_tensor_fp16_values[i] = OnnxFp16Converter::floatToHalfBits(input_tensor_values[i]);
+        input_tensor = Ort::Value::CreateTensor<Ort::Float16_t>(
+            memory_info,
+            reinterpret_cast<Ort::Float16_t*>(input_tensor_fp16_values.data()),
+            input_tensor_fp16_values.size(),
+            ort_input_shape.data(),
+            ort_input_shape.size());
+    }
+    else
+    {
+        input_tensor = Ort::Value::CreateTensor<float>(
+            memory_info, input_tensor_values.data(), input_tensor_values.size(),
+            ort_input_shape.data(), ort_input_shape.size());
+    }
 
     const char* input_names[] = { input_name.c_str() };
 
@@ -1050,6 +1122,7 @@ void DirectMLDetector::dmlInferenceThread()
                 slot.detector.reset();
                 slot.detector=std::make_unique<DirectMLDetector>(path,device,backend=="CPU");
                 if(!slot.detector->isReady())throw std::runtime_error("The selected model/provider could not be initialized.");
+                activeFp16Precision.store(slot.detector->activeFp16Precision.load(std::memory_order_relaxed), std::memory_order_relaxed);
             }
             std::vector<Detection> singleDetections;
             bool ranZeroCopy = false;
@@ -1075,6 +1148,7 @@ void DirectMLDetector::dmlInferenceThread()
                 static_cast<double>(detection.box.width),static_cast<double>(detection.box.height),detection.classId,detection.confidence});
             lastPreprocessTimeDML=slot.detector->lastPreprocessTimeDML;lastInferenceTimeDML=slot.detector->lastInferenceTimeDML;
             lastCopyTimeDML=slot.detector->lastCopyTimeDML;lastPostprocessTimeDML=slot.detector->lastPostprocessTimeDML;lastNmsTimeDML=slot.detector->lastNmsTimeDML;
+            activeFp16Precision.store(slot.detector->activeFp16Precision.load(std::memory_order_relaxed), std::memory_order_relaxed);
             uint64_t zcSum = 0, upSum = 0, fbSum = 0, errSum = 0;
             for (const auto& kv : models)
             {

@@ -328,6 +328,7 @@ else()
     list(APPEND AIMBOT_SOURCES
         "${SRC_DIR}/detector/dml_detector.cpp"
         "${SRC_DIR}/detector/dml_gpu_context.cpp"
+        "${SRC_DIR}/detector/onnx_fp16_converter.cpp"
     )
 endif()
 
@@ -591,7 +592,8 @@ if(BUILD_TESTING)
         # reference. It skips itself when the model or a DirectML GPU is unavailable.
         add_executable(dml_gpu_context_tests
             "${CMAKE_SOURCE_DIR}/tests/dml_gpu_context_tests.cpp"
-            "${SRC_DIR}/detector/dml_gpu_context.cpp")
+            "${SRC_DIR}/detector/dml_gpu_context.cpp"
+            "${SRC_DIR}/detector/onnx_fp16_converter.cpp")
         target_include_directories(dml_gpu_context_tests PRIVATE
             "${SRC_DIR}" "${SRC_DIR}/detector" "${SRC_DIR}/include"
             "${AIMBOT_OPENCV_INCLUDE_DIR}"

@@ -87,3 +87,5 @@ setup_opencv_dml_run.log
 agents.md
 
 dist/
+*.dml_fp16
+*.dml_fp16.tmp

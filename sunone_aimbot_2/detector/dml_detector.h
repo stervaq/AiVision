@@ -47,6 +47,7 @@ public:
     std::atomic<uint64_t> gpuUploadFramesTotal{ 0 };
     std::atomic<uint64_t> cpuFallbackFramesTotal{ 0 };
     std::atomic<uint64_t> zeroCopyErrorsTotal{ 0 };
+    std::atomic<bool> activeFp16Precision{ false };
 
     std::condition_variable inferenceCV;
     std::atomic<bool> shouldExit = false;
@@ -80,6 +81,7 @@ private:
     std::string loaded_model_path;
 
     std::vector<float> input_tensor_values;
+    std::vector<uint16_t> input_tensor_fp16_values;
     cv::Mat preprocessBgrBuffer;
     cv::Mat preprocessResizeBuffer;
     cv::Mat preprocessFloatBuffer;

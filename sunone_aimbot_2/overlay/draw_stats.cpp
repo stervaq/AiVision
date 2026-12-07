@@ -503,6 +503,10 @@ void draw_stats()
                 ImGui::PopStyleColor();
             }
 
+            ImGui::Text("Model precision: %s",
+                dml_detector->activeFp16Precision.load(std::memory_order_relaxed)
+                    ? "FP16 (Half - Auto-Accelerated)"
+                    : "FP32");
             ImGui::Text("Zero-Copy frames: %.1f/s (total: %llu)", zeroCopyRate, static_cast<unsigned long long>(zcTotal));
             ImGui::Text("GPU Upload: %.1f/s (%llu) | CPU Fallback: %.1f/s (%llu)",
                 gpuUploadRate, static_cast<unsigned long long>(upTotal),

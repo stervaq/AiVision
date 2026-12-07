@@ -28,6 +28,7 @@
 #include <opencv2/opencv.hpp>
 
 #include "dml_gpu_context.h"
+#include "onnx_fp16_converter.h"
 
 namespace
 {
@@ -123,8 +124,17 @@ std::vector<float> runIoBinding(
     session.Run(Ort::RunOptions{ nullptr }, binding);
     auto outputs = binding.GetOutputValues();
     const auto info = outputs.front().GetTensorTypeAndShapeInfo();
+    const size_t count = info.GetElementCount();
+    if (info.GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16)
+    {
+        const auto* rawHalf = reinterpret_cast<const uint16_t*>(outputs.front().GetTensorData<Ort::Float16_t>());
+        std::vector<float> decoded(count);
+        for (size_t i = 0; i < count; ++i)
+            decoded[i] = OnnxFp16Converter::halfBitsToFloat(rawHalf[i]);
+        return decoded;
+    }
     const float* data = outputs.front().GetTensorData<float>();
-    return std::vector<float>(data, data + info.GetElementCount());
+    return std::vector<float>(data, data + count);
 }
 
 // Reproduces the exact D3D11.1 shared texture + shared fence ring used by DuplicationAPIScreenCapture.
@@ -247,7 +257,12 @@ struct TestD3d11SharedProducer
     }
 };
 
-void verifyAccuracy(const char* label, const std::vector<float>& actual, const std::vector<float>& expected)
+void verifyAccuracy(
+    const char* label,
+    const std::vector<float>& actual,
+    const std::vector<float>& expected,
+    double maxMeanDiff = 1e-2,
+    double maxAbsDiff = 5.0)
 {
     require(actual.size() == expected.size(), std::string(label) + ": output size mismatch");
     double maxDiff = 0.0;
@@ -261,8 +276,8 @@ void verifyAccuracy(const char* label, const std::vector<float>& actual, const s
     const double meanDiff = sumDiff / static_cast<double>(actual.size());
     std::cout << "[" << label << "] elements=" << actual.size()
               << " maxDiff=" << maxDiff << " meanDiff=" << meanDiff << '\n';
-    require(meanDiff < 1e-2, std::string(label) + ": meanDiff exceeds tolerance");
-    require(maxDiff < 5.0, std::string(label) + ": maxDiff exceeds tolerance");
+    require(meanDiff < maxMeanDiff, std::string(label) + ": meanDiff exceeds tolerance");
+    require(maxDiff < maxAbsDiff, std::string(label) + ": maxDiff exceeds tolerance");
 }
 } // namespace
 
@@ -386,6 +401,41 @@ int main(int argc, char** argv)
         verifyAccuracy("D3D11->D3D12-ZeroCopy-Resize640to320", act640, exp640);
     }
 
+    // 4. Native C++ Auto-FP16 ONNX Conversion + CSMainFp16 Zero-Copy HLSL + DirectML FP16 IoBinding
+    bool usedFp16Cache = false;
+    bool builtFp16Now = false;
+    std::string fp16Msg;
+    const std::string fp16Path = OnnxFp16Converter::getOrCreateFp16CacheFile(
+        modelPath, &usedFp16Cache, &builtFp16Now, &fp16Msg);
+    require(usedFp16Cache && fp16Path != modelPath && std::filesystem::exists(fp16Path),
+        "OnnxFp16Converter failed: " + fp16Msg);
+
+    // Second call must hit the stamp-verified cache without rebuilding
+    bool usedCacheSecond = false;
+    bool builtSecond = true;
+    const std::string fp16PathSecond = OnnxFp16Converter::getOrCreateFp16CacheFile(
+        modelPath, &usedCacheSecond, &builtSecond, nullptr);
+    require(usedCacheSecond && !builtSecond && fp16PathSecond == fp16Path,
+        "OnnxFp16Converter stamp cache check failed on second call");
+
+    const std::wstring wideFp16Model = std::filesystem::path(fp16Path).wstring();
+    Ort::Session gpuFp16Session(env, wideFp16Model.c_str(), gpuOptions);
+    const auto fp16InInfo = gpuFp16Session.GetInputTypeInfo(0).GetTensorTypeAndShapeInfo();
+    require(fp16InInfo.GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16,
+        "Converted FP16 model input is not FLOAT16");
+
+    const size_t fp16TensorBytes = cpuTensor.size() * sizeof(uint16_t);
+    {
+        DmlSharedSurface surfFp16 = producer->produceGpuFrame(producer);
+        require(context.preprocessSharedSurface(surfFp16, w, h, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16, &error),
+            "preprocessSharedSurface(FP16): " + error);
+        Ort::Value gpuFp16Input = context.createBoundInputTensor(
+            inputShape, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16, fp16TensorBytes);
+        const auto actFp16 = runIoBinding(gpuFp16Session, gpuFp16Input, inputName.c_str(), outputName.c_str(), cpuOutMem);
+        // Coordinates are in [0..320] px; FP16 mantissa ULP at 256..512 is 0.25 px
+        verifyAccuracy("D3D11->D3D12-ZeroCopy-AutoFP16", actFp16, expected, 0.5, 10.0);
+    }
+
     if (benchRuns > 0)
     {
         // Include realistic D3D11 staging download cost in the legacy baseline, since
@@ -429,10 +479,14 @@ int main(int argc, char** argv)
             context.preprocessSharedSurface(surf, w, h, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, nullptr);
             Ort::Value g = context.createBoundInputTensor(inputShape, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, tensorBytes);
             runIoBinding(gpuSession, g, inputName.c_str(), outputName.c_str(), cpuOutMem);
+
+            DmlSharedSurface surf16 = producer->produceGpuFrame(producer);
+            context.preprocessSharedSurface(surf16, w, h, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16, nullptr);
+            Ort::Value g16 = context.createBoundInputTensor(inputShape, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16, fp16TensorBytes);
+            runIoBinding(gpuFp16Session, g16, inputName.c_str(), outputName.c_str(), cpuOutMem);
         }
 
         double legacyReadPre = 0.0, legacyInfer = 0.0;
-        double zeroCopyCapturePre = 0.0, zeroCopyInfer = 0.0;
         for (int i = 0; i < benchRuns; ++i)
         {
             auto t0 = Clock::now();
@@ -442,7 +496,13 @@ int main(int argc, char** argv)
             auto t1 = Clock::now();
             runSession(referenceSession, in, inputName.c_str(), outputName.c_str());
             auto t2 = Clock::now();
+            legacyReadPre += std::chrono::duration<double, std::milli>(t1 - t0).count();
+            legacyInfer += std::chrono::duration<double, std::milli>(t2 - t1).count();
+        }
 
+        double zeroCopyCapturePre = 0.0, zeroCopyInfer = 0.0;
+        for (int i = 0; i < benchRuns; ++i)
+        {
             auto z0 = Clock::now();
             DmlSharedSurface surf = producer->produceGpuFrame(producer);
             context.preprocessSharedSurface(surf, w, h, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, nullptr);
@@ -450,22 +510,37 @@ int main(int argc, char** argv)
             auto z1 = Clock::now();
             runIoBinding(gpuSession, g, inputName.c_str(), outputName.c_str(), cpuOutMem);
             auto z2 = Clock::now();
-
-            legacyReadPre += std::chrono::duration<double, std::milli>(t1 - t0).count();
-            legacyInfer += std::chrono::duration<double, std::milli>(t2 - t1).count();
             zeroCopyCapturePre += std::chrono::duration<double, std::milli>(z1 - z0).count();
             zeroCopyInfer += std::chrono::duration<double, std::milli>(z2 - z1).count();
+        }
+
+        double fp16CapturePre = 0.0, fp16Infer = 0.0;
+        for (int i = 0; i < benchRuns; ++i)
+        {
+            auto h0 = Clock::now();
+            DmlSharedSurface surf16 = producer->produceGpuFrame(producer);
+            context.preprocessSharedSurface(surf16, w, h, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16, nullptr);
+            Ort::Value g16 = context.createBoundInputTensor(inputShape, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16, fp16TensorBytes);
+            auto h1 = Clock::now();
+            runIoBinding(gpuFp16Session, g16, inputName.c_str(), outputName.c_str(), cpuOutMem);
+            auto h2 = Clock::now();
+            fp16CapturePre += std::chrono::duration<double, std::milli>(h1 - h0).count();
+            fp16Infer += std::chrono::duration<double, std::milli>(h2 - h1).count();
         }
         const double n = benchRuns;
         const double legTot = (legacyReadPre + legacyInfer) / n;
         const double zcTot = (zeroCopyCapturePre + zeroCopyInfer) / n;
+        const double fp16Tot = (fp16CapturePre + fp16Infer) / n;
         std::cout << "BENCH_FULL_PIPELINE runs=" << benchRuns << " (GPU D3D11 Texture -> Inference Output)\n"
-                  << "  Legacy (D3D11 Readback + CPU Preprocess + DML): capture+pre=" << legacyReadPre / n
+                  << "  Legacy (D3D11 Readback + CPU Preprocess + DML FP32): capture+pre=" << legacyReadPre / n
                   << " ms  infer=" << legacyInfer / n << " ms  total=" << legTot
                   << " ms (" << (1000.0 / legTot) << " FPS)\n"
-                  << "  New    (D3D11->D3D12 Zero-Copy + HLSL + IoBinding): capture+pre=" << zeroCopyCapturePre / n
+                  << "  New-FP32 (D3D11->D3D12 Zero-Copy + HLSL + IoBinding FP32): capture+pre=" << zeroCopyCapturePre / n
                   << " ms  infer=" << zeroCopyInfer / n << " ms  total=" << zcTot
-                  << " ms (" << (1000.0 / zcTot) << " FPS)\n";
+                  << " ms (" << (1000.0 / zcTot) << " FPS)\n"
+                  << "  New-FP16 (D3D11->D3D12 Zero-Copy + HLSL + Auto-FP16): capture+pre=" << fp16CapturePre / n
+                  << " ms  infer=" << fp16Infer / n << " ms  total=" << fp16Tot
+                  << " ms (" << (1000.0 / fp16Tot) << " FPS)\n";
     }
 
     context.waitForGpuIdle();
