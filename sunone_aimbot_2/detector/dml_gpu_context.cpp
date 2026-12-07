@@ -82,6 +82,30 @@ void CSMainFp16(uint3 dtid : SV_DispatchThreadID)
     uint byteOffset = (batchIndex * frameElems + e0) * 2u;
     dstTensor.Store(byteOffset, packed);
 }
+
+[numthreads(16, 16, 1)]
+void CSMainFp16Pairs2D(uint3 dtid : SV_DispatchThreadID)
+{
+    uint x0 = dtid.x * 2u;
+    uint y = dtid.y;
+    if (x0 >= dstW || y >= dstH)
+        return;
+
+    float4 c0 = loadOrSamplePixel(x0, y);
+    float4 c1 = loadOrSamplePixel(x0 + 1u, y);
+
+    uint hw = dstW * dstH;
+    uint baseElem = batchIndex * (3u * hw);
+    uint pix = y * dstW + x0;
+
+    uint rPacked = (f32tof16(c0.x) & 0xFFFFu) | ((f32tof16(c1.x) & 0xFFFFu) << 16);
+    uint gPacked = (f32tof16(c0.y) & 0xFFFFu) | ((f32tof16(c1.y) & 0xFFFFu) << 16);
+    uint bPacked = (f32tof16(c0.z) & 0xFFFFu) | ((f32tof16(c1.z) & 0xFFFFu) << 16);
+
+    dstTensor.Store((baseElem + 0u * hw + pix) * 2u, rPacked);
+    dstTensor.Store((baseElem + 1u * hw + pix) * 2u, gPacked);
+    dstTensor.Store((baseElem + 2u * hw + pix) * 2u, bPacked);
+}
 )hlsl";
 
 size_t alignUp(size_t value, size_t alignment) noexcept
@@ -182,7 +206,7 @@ bool DmlGpuContext::initialize(int deviceId, std::string* error)
     dmlMemoryInfo_ = Ort::MemoryInfo("DML", OrtDeviceAllocator, deviceId_, OrtMemTypeDefault);
 
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
-    heapDesc.NumDescriptors = static_cast<UINT>(kMaxBatchSize * 2);
+    heapDesc.NumDescriptors = static_cast<UINT>((DmlSharedSurface::kMaxSlots + kMaxBatchSize) * 2);
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
     heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     hr = d3d12Device_->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&srvUavHeap_));
@@ -333,7 +357,9 @@ bool DmlGpuContext::createComputePipelines(std::string* error)
         return true;
     };
 
-    return compileCs("CSMainFp32", psoFp32_) && compileCs("CSMainFp16", psoFp16_);
+    return compileCs("CSMainFp32", psoFp32_)
+        && compileCs("CSMainFp16", psoFp16_)
+        && compileCs("CSMainFp16Pairs2D", psoFp16Pairs2D_);
 }
 
 bool DmlGpuContext::appendExecutionProvider(Ort::SessionOptions& options, std::string* error)
@@ -448,7 +474,77 @@ bool DmlGpuContext::ensureTensorBuffer(size_t requiredBytes, std::string* error)
     }
 
     tensorBufferBytes_ = alignedBytes;
+    ++tensorGeneration_;
+    updateSharedDescriptors();
+    updateUploadDescriptors();
     return true;
+}
+
+void DmlGpuContext::updateSharedDescriptors()
+{
+    if (!d3d12Device_ || !srvUavHeap_ || !inputTensorBuffer_)
+        return;
+
+    D3D12_CPU_DESCRIPTOR_HANDLE cpuStart = srvUavHeap_->GetCPUDescriptorHandleForHeapStart();
+    D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+    srvDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srvDesc.Texture2D.MipLevels = 1;
+
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+    uavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+    uavDesc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    uavDesc.Buffer.FirstElement = 0;
+    uavDesc.Buffer.NumElements = static_cast<UINT>(tensorBufferBytes_ / 4);
+    uavDesc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+
+    for (uint32_t i = 0; i < cachedSlotCount_ && i < DmlSharedSurface::kMaxSlots; ++i)
+    {
+        if (!sharedSlotTextures_[i])
+            continue;
+        D3D12_CPU_DESCRIPTOR_HANDLE srvCpu = cpuStart;
+        srvCpu.ptr += static_cast<SIZE_T>(i * 2) * descriptorSize_;
+        d3d12Device_->CreateShaderResourceView(sharedSlotTextures_[i].Get(), &srvDesc, srvCpu);
+
+        D3D12_CPU_DESCRIPTOR_HANDLE uavCpu = srvCpu;
+        uavCpu.ptr += descriptorSize_;
+        d3d12Device_->CreateUnorderedAccessView(inputTensorBuffer_.Get(), nullptr, &uavDesc, uavCpu);
+    }
+}
+
+void DmlGpuContext::updateUploadDescriptors()
+{
+    if (!d3d12Device_ || !srvUavHeap_ || !inputTensorBuffer_)
+        return;
+
+    D3D12_CPU_DESCRIPTOR_HANDLE cpuStart = srvUavHeap_->GetCPUDescriptorHandleForHeapStart();
+    D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+    srvDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srvDesc.Texture2D.MipLevels = 1;
+
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+    uavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+    uavDesc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    uavDesc.Buffer.FirstElement = 0;
+    uavDesc.Buffer.NumElements = static_cast<UINT>(tensorBufferBytes_ / 4);
+    uavDesc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+
+    for (size_t b = 0; b < uploadTexCount_ && b < kMaxBatchSize; ++b)
+    {
+        if (!uploadDefaultTextures_[b])
+            continue;
+        const size_t slot = DmlSharedSurface::kMaxSlots + b;
+        D3D12_CPU_DESCRIPTOR_HANDLE srvCpu = cpuStart;
+        srvCpu.ptr += (slot * 2) * descriptorSize_;
+        d3d12Device_->CreateShaderResourceView(uploadDefaultTextures_[b].Get(), &srvDesc, srvCpu);
+
+        D3D12_CPU_DESCRIPTOR_HANDLE uavCpu = srvCpu;
+        uavCpu.ptr += descriptorSize_;
+        d3d12Device_->CreateUnorderedAccessView(inputTensorBuffer_.Get(), nullptr, &uavDesc, uavCpu);
+    }
 }
 
 bool DmlGpuContext::ensureSharedPoolOpened(const DmlSharedSurface& surface, std::string* error)
@@ -505,6 +601,7 @@ bool DmlGpuContext::ensureSharedPoolOpened(const DmlSharedSurface& surface, std:
     cachedSharedFenceHandle_ = surface.sharedFenceHandle;
     cachedSlotHandles_ = surface.allSlotTextureHandles;
     cachedPoolLifetime_ = surface.poolLifetime;
+    updateSharedDescriptors();
     return true;
 }
 
@@ -587,6 +684,7 @@ bool DmlGpuContext::ensureUploadResources(size_t batchCount, int srcW, int srcH,
         uploadTexW_ = srcW;
         uploadTexH_ = srcH;
         uploadTexCount_ = batchCount;
+        updateUploadDescriptors();
     }
 
     return true;
@@ -632,7 +730,9 @@ bool DmlGpuContext::preprocessSharedSurface(
         if (error) *error = formatHr("ID3D12CommandAllocator::Reset", hr);
         return false;
     }
-    hr = cmdList_->Reset(cmdAllocator_.Get(), fp16 ? psoFp16_.Get() : psoFp32_.Get());
+    const bool useFp16Pairs2D = fp16 && ((targetW & 1) == 0) && psoFp16Pairs2D_;
+    ID3D12PipelineState* pso = fp16 ? (useFp16Pairs2D ? psoFp16Pairs2D_.Get() : psoFp16_.Get()) : psoFp32_.Get();
+    hr = cmdList_->Reset(cmdAllocator_.Get(), pso);
     if (FAILED(hr))
     {
         if (error) *error = formatHr("ID3D12GraphicsCommandList::Reset", hr);
@@ -640,24 +740,6 @@ bool DmlGpuContext::preprocessSharedSurface(
     }
 
     ID3D12Resource* srcTex = sharedSlotTextures_[surface.slotIndex].Get();
-
-    D3D12_CPU_DESCRIPTOR_HANDLE cpuHandle = srvUavHeap_->GetCPUDescriptorHandleForHeapStart();
-    D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-    srvDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-    srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    srvDesc.Texture2D.MipLevels = 1;
-    d3d12Device_->CreateShaderResourceView(srcTex, &srvDesc, cpuHandle);
-
-    D3D12_CPU_DESCRIPTOR_HANDLE uavHandle = cpuHandle;
-    uavHandle.ptr += descriptorSize_;
-    D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
-    uavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
-    uavDesc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-    uavDesc.Buffer.FirstElement = 0;
-    uavDesc.Buffer.NumElements = static_cast<UINT>(tensorBufferBytes_ / 4);
-    uavDesc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-    d3d12Device_->CreateUnorderedAccessView(inputTensorBuffer_.Get(), nullptr, &uavDesc, uavHandle);
 
     D3D12_RESOURCE_BARRIER preBarrier{};
     preBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -678,10 +760,20 @@ bool DmlGpuContext::preprocessSharedSurface(
         static_cast<uint32_t>(targetH),
         0u
     };
+    D3D12_GPU_DESCRIPTOR_HANDLE tableGpu = srvUavHeap_->GetGPUDescriptorHandleForHeapStart();
+    tableGpu.ptr += static_cast<UINT64>(surface.slotIndex * 2) * descriptorSize_;
     cmdList_->SetComputeRoot32BitConstants(0, 5, constants, 0);
-    cmdList_->SetComputeRootDescriptorTable(1, srvUavHeap_->GetGPUDescriptorHandleForHeapStart());
+    cmdList_->SetComputeRootDescriptorTable(1, tableGpu);
 
-    if (fp16)
+    if (useFp16Pairs2D)
+    {
+        const uint32_t halfW = static_cast<uint32_t>(targetW / 2);
+        cmdList_->Dispatch(
+            static_cast<UINT>((halfW + 15u) / 16u),
+            static_cast<UINT>((static_cast<uint32_t>(targetH) + 15u) / 16u),
+            1);
+    }
+    else if (fp16)
     {
         const uint32_t pairs = static_cast<uint32_t>((3u * static_cast<uint32_t>(targetW) * static_cast<uint32_t>(targetH) + 1u) / 2u);
         cmdList_->Dispatch((pairs + 255u) / 256u, 1, 1);
@@ -799,7 +891,9 @@ bool DmlGpuContext::preprocessCpuBatch(
         if (error) *error = formatHr("ID3D12CommandAllocator::Reset", hr);
         return false;
     }
-    hr = cmdList_->Reset(cmdAllocator_.Get(), fp16 ? psoFp16_.Get() : psoFp32_.Get());
+    const bool useFp16Pairs2D = fp16 && ((targetW & 1) == 0) && psoFp16Pairs2D_;
+    ID3D12PipelineState* pso = fp16 ? (useFp16Pairs2D ? psoFp16Pairs2D_.Get() : psoFp16_.Get()) : psoFp32_.Get();
+    hr = cmdList_->Reset(cmdAllocator_.Get(), pso);
     if (FAILED(hr))
     {
         if (error) *error = formatHr("ID3D12GraphicsCommandList::Reset", hr);
@@ -810,7 +904,6 @@ bool DmlGpuContext::preprocessCpuBatch(
     cmdList_->SetDescriptorHeaps(1, heaps);
     cmdList_->SetComputeRootSignature(rootSignature_.Get());
 
-    D3D12_CPU_DESCRIPTOR_HANDLE cpuStart = srvUavHeap_->GetCPUDescriptorHandleForHeapStart();
     D3D12_GPU_DESCRIPTOR_HANDLE gpuStart = srvUavHeap_->GetGPUDescriptorHandleForHeapStart();
 
     for (size_t b = 0; b < batchSize; ++b)
@@ -842,27 +935,8 @@ bool DmlGpuContext::preprocessCpuBatch(
         toSrv.Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         cmdList_->ResourceBarrier(1, &toSrv);
 
-        D3D12_CPU_DESCRIPTOR_HANDLE srvCpu = cpuStart;
-        srvCpu.ptr += (b * 2) * descriptorSize_;
-        D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-        srvDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-        srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        srvDesc.Texture2D.MipLevels = 1;
-        d3d12Device_->CreateShaderResourceView(dstTex, &srvDesc, srvCpu);
-
-        D3D12_CPU_DESCRIPTOR_HANDLE uavCpu = srvCpu;
-        uavCpu.ptr += descriptorSize_;
-        D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
-        uavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
-        uavDesc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-        uavDesc.Buffer.FirstElement = 0;
-        uavDesc.Buffer.NumElements = static_cast<UINT>(tensorBufferBytes_ / 4);
-        uavDesc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-        d3d12Device_->CreateUnorderedAccessView(inputTensorBuffer_.Get(), nullptr, &uavDesc, uavCpu);
-
         D3D12_GPU_DESCRIPTOR_HANDLE tableGpu = gpuStart;
-        tableGpu.ptr += (b * 2) * descriptorSize_;
+        tableGpu.ptr += static_cast<UINT64>((DmlSharedSurface::kMaxSlots + b) * 2) * descriptorSize_;
 
         const uint32_t constants[5] = {
             static_cast<uint32_t>(srcW),
@@ -874,7 +948,15 @@ bool DmlGpuContext::preprocessCpuBatch(
         cmdList_->SetComputeRoot32BitConstants(0, 5, constants, 0);
         cmdList_->SetComputeRootDescriptorTable(1, tableGpu);
 
-        if (fp16)
+        if (useFp16Pairs2D)
+        {
+            const uint32_t halfW = static_cast<uint32_t>(targetW / 2);
+            cmdList_->Dispatch(
+                static_cast<UINT>((halfW + 15u) / 16u),
+                static_cast<UINT>((static_cast<uint32_t>(targetH) + 15u) / 16u),
+                1);
+        }
+        else if (fp16)
         {
             const uint32_t pairs = static_cast<uint32_t>((3u * static_cast<uint32_t>(targetW) * static_cast<uint32_t>(targetH) + 1u) / 2u);
             cmdList_->Dispatch((pairs + 255u) / 256u, 1, 1);

@@ -116,6 +116,15 @@ private:
         std::chrono::duration<double, std::milli>& nmsTimeOut);
     Ort::MemoryInfo memory_info;
     Ort::MemoryInfo cpu_output_memory_info;
+#if !defined(USE_CUDA) && defined(AIMBOT_HAS_DIRECTML_EX)
+    std::unique_ptr<Ort::IoBinding> io_binding_;
+    Ort::Value bound_gpu_input_{ nullptr };
+    size_t bound_batch_ = 0;
+    int bound_w_ = 0;
+    int bound_h_ = 0;
+    uint64_t bound_tensor_gen_ = 0;
+    bool ensureGpuIoBinding(size_t batchSize, int targetW, int targetH, size_t byteSize);
+#endif
 };
 
 #endif // DIRECTML_DETECTOR_H

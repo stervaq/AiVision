@@ -250,6 +250,7 @@ set(AIMBOT_SOURCES
     "${SRC_DIR}/config/config.cpp"
     "${SRC_DIR}/detector/detection_buffer.cpp"
     "${SRC_DIR}/detector/postProcess.cpp"
+    "${SRC_DIR}/detector/simd_utils_avx2.cpp"
     "${SRC_DIR}/imgui/imgui.cpp"
     "${SRC_DIR}/imgui/imgui_draw.cpp"
     "${SRC_DIR}/imgui/imgui_impl_dx11.cpp"
@@ -402,6 +403,10 @@ if(MSVC)
         $<$<COMPILE_LANGUAGE:CXX>:/sdl>
         $<$<COMPILE_LANGUAGE:CXX>:/permissive->
         $<$<COMPILE_LANGUAGE:CXX>:/EHsc>
+    )
+    set_source_files_properties(
+        "${SRC_DIR}/detector/simd_utils_avx2.cpp"
+        PROPERTIES COMPILE_OPTIONS "/arch:AVX2"
     )
 endif()
 

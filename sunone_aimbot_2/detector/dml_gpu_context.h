@@ -68,12 +68,15 @@ public:
 
     void releaseTensorAllocation();
     void waitForGpuIdle();
+    uint64_t tensorGeneration() const noexcept { return tensorGeneration_; }
 
 private:
     bool createComputePipelines(std::string* error);
     bool ensureTensorBuffer(size_t requiredBytes, std::string* error);
     bool ensureUploadResources(size_t batchCount, int srcW, int srcH, std::string* error);
     bool ensureSharedPoolOpened(const DmlSharedSurface& surface, std::string* error);
+    void updateSharedDescriptors();
+    void updateUploadDescriptors();
     bool waitForPreviousSubmit(std::string* error);
 
     int deviceId_ = 0;
@@ -90,6 +93,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12RootSignature> rootSignature_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> psoFp32_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> psoFp16_;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> psoFp16Pairs2D_;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> srvUavHeap_;
     UINT descriptorSize_ = 0;
 
@@ -103,6 +107,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12Resource> inputTensorBuffer_;
     void* dmlTensorAlloc_ = nullptr;
     size_t tensorBufferBytes_ = 0;
+    uint64_t tensorGeneration_ = 0;
 
     // Cached opened handles from DuplicationAPIScreenCapture's D3D11 shared pool
     uint64_t cachedPoolId_ = 0;

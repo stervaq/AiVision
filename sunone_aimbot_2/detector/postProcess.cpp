@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "postProcess.h"
+#include "simd_utils.h"
 
 namespace
 {
@@ -228,36 +229,67 @@ void DecodeFeatureMajorPredictions(
 
     detections.reserve(detections.size() + 256);
 
-    for (int i = 0; i < cols; ++i)
-    {
-        const float cx = output[0 * cols + i];
-        const float cy = output[1 * cols + i];
-        const float ow = output[2 * cols + i];
-        const float oh = output[3 * cols + i];
-        const float objectness = usesObjectness ? output[4 * cols + i] : 1.0f;
+    constexpr int kBlockSize = 256;
+    alignas(32) float maxScores[kBlockSize];
+    alignas(32) int maxClassIds[kBlockSize];
+    const float* classPtr = output + static_cast<size_t>(classBase) * static_cast<size_t>(cols);
+    const bool useAvx2 = SimdUtils::hasAvx2F16c();
 
-        float maxClassScore = 0.0f;
-        int maxClassId = 0;
-        for (int c = 0; c < numClasses; ++c)
+    for (int startCol = 0; startCol < cols; startCol += kBlockSize)
+    {
+        const int blockLen = std::min(kBlockSize, cols - startCol);
+        if (useAvx2)
         {
-            const float score = output[(classBase + c) * cols + i];
-            if (score > maxClassScore)
+            SimdUtils::findMaxClassScoresBlockAvx2(
+                classPtr,
+                cols,
+                startCol,
+                blockLen,
+                numClasses,
+                maxScores,
+                maxClassIds);
+        }
+        else
+        {
+            const float* row0 = classPtr + startCol;
+            for (int k = 0; k < blockLen; ++k)
             {
-                maxClassScore = score;
-                maxClassId = c;
+                maxScores[k] = row0[k];
+                maxClassIds[k] = 0;
+            }
+            for (int c = 1; c < numClasses; ++c)
+            {
+                const float* row = classPtr + static_cast<size_t>(c) * static_cast<size_t>(cols) + startCol;
+                for (int k = 0; k < blockLen; ++k)
+                {
+                    if (row[k] > maxScores[k])
+                    {
+                        maxScores[k] = row[k];
+                        maxClassIds[k] = c;
+                    }
+                }
             }
         }
 
-        AddCxcywhDetection(
-            detections,
-            cx,
-            cy,
-            ow,
-            oh,
-            objectness * maxClassScore,
-            maxClassId,
-            scale,
-            confThreshold);
+        for (int k = 0; k < blockLen; ++k)
+        {
+            const int i = startCol + k;
+            const float objectness = usesObjectness ? output[4 * cols + i] : 1.0f;
+            const float confidence = objectness * maxScores[k];
+            if (confidence <= confThreshold)
+                continue;
+
+            AddCxcywhDetection(
+                detections,
+                output[0 * cols + i],
+                output[1 * cols + i],
+                output[2 * cols + i],
+                output[3 * cols + i],
+                confidence,
+                maxClassIds[k],
+                scale,
+                confThreshold);
+        }
     }
 }
 
